@@ -45,3 +45,4 @@
 - Réservations : `wine.holds`. Une bouteille réservée ne sort jamais dans « Surprends-moi » ni dans les conseils (`L.free`), et la sortir demande confirmation.
 - Formats : `wine.size` en cl, une fiche par format (75 par défaut).
 - `cellar.find(id)` (cave3d.js) ouvre la bonne clayette et allume la bouteille cherchée.
+- Intro : `www/js/intro.js` joue `img/intro.mp4` (rendu Blender, 4,6 s) puis une vague de vin. Un toucher la passe, un souci mène droit à l'appli, réglage pour la couper.
