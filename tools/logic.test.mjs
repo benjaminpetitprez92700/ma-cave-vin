@@ -44,6 +44,11 @@ test('recherche sans accents et filtres', () => {
   assert.equal(L.search(ws, { q: 'bordeaux' }).length, 0);
   assert.equal(L.search(ws, { stock: 'out' })[0].name, 'Vidé');
 });
+test('noms des emplacements', () => {
+  assert.equal(L.placeName({ rack: '', shelf: '3' }), 'Clayette 3');
+  assert.equal(L.placeName({ rack: 'Cave', shelf: 'clayette 2' }), 'Cave, clayette 2');
+  assert.equal(L.placeName({ rack: '', shelf: '' }), 'Non rangé');
+});
 test('statistiques', () => {
   const s = cave(wine({ price: '10', places: [{ qty: 3 }] }), wine({ places: [{ qty: 2 }] }), wine());
   const r = L.stats(s);
@@ -56,6 +61,27 @@ test('une sauvegarde abîmée ou piégée est nettoyée', () => {
   assert.match(s.history[0].date, /^\d{4}-/);
 });
 test('chaque nouveau vin a son identifiant', () => assert.notEqual(wine().id, wine().id));
+test('prix estimés, classement et statuts', () => {
+  const a = wine({ price: 20, priceLow: 60, priceHigh: 40, places: [{ qty: 2 }], from: 2020, to: 2040 }), b = wine({ priceLow: 100, priceHigh: 140, places: [{ qty: 1 }], from: 2035, to: 2040 });
+  assert.deepEqual([a.priceLow, a.priceHigh], [40, 60]);
+  const r = L.stats(cave(a, b), 2026);
+  assert.deepEqual([r.value, r.unpriced, r.estLow, r.estHigh, r.estimated], [40, 1, 180, 260, 3]);
+  assert.equal(r.best[0], b); assert.deepEqual(r.status, { pret: 2, garder: 1 });
+});
+test("ce que l'IA a trouvé survit à une sauvegarde", () => {
+  const w = wine({ ai: { food: 'Gigot', pirate: 'x' }, aiAt: 5, food: 'Gigot' });
+  const s = L.cleanState(JSON.parse(JSON.stringify({ ...cave(w), meals: [{ meal: 'Raclette', at: 1, advice: '', picks: [{ wineId: w.id, why: 'a', serving: '' }] }] })));
+  assert.deepEqual(s.wines[0].ai, { food: 'Gigot' }); assert.equal(s.meals[0].picks[0].wineId, w.id);
+});
+test('deux caves', () => {
+  const w = wine({ places: [{ rack: 'Cave salle', shelf: '2', qty: 3 }, { rack: 'Cave cuisine', qty: 1 }] }), s = cave(w);
+  assert.deepEqual(L.cellarNames(s), ['Cave cuisine', 'Cave salle']);
+  assert.equal(L.qtyIn(w, 'cave salle'), 3); assert.equal(L.search([w], { rack: 'Autre' }).length, 0);
+  assert.equal(L.renameCellar(s, 'Cave salle', 'Cave cuisine'), false);
+  assert.equal(L.renameCellar(s, 'Cave salle', 'Salon'), true);
+  assert.deepEqual([s.cellars, w.places[0].rack], [['Cave cuisine', 'Salon'], 'Salon']);
+  assert.deepEqual(L.cleanState({ wines: [] }).cellars, L.CELLARS);
+});
 test('sw.js liste tous les fichiers de www', () => {
   const root = new URL('../www/', import.meta.url);
   const files = readdirSync(root, { recursive: true, withFileTypes: true }).filter((f) => f.isFile())

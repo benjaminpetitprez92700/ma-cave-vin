@@ -21,3 +21,8 @@
 - `www/js/app.js` : pages et fenêtres. Tout texte saisi ou importé passe par `esc()`.
 - Icônes et écrans de démarrage : modifier `www/icon.svg`, puis `node tools/icons.mjs`.
 - `pages.yml` ne publie que la branche `main`.
+- `www/js/ai.js` : reconnaissance d'une bouteille par Claude (photo → fiche). Benjamin veut le modèle le moins cher : `claude-haiku-5-5`
+  par défaut (sans `fallbacks`, non disponible), `claude-sonnet-5-6` en option « Plus précis » (avec `fallbacks: 'default'`). Sorties structurées. SDK vendorisé : `www/vendor/anthropic-sdk.js`. La clé de l'utilisateur reste dans
+  `localStorage` (`macave.claudeKey`), jamais dans le code ni dans l'export. L'IA n'écrase jamais un champ tapé à la main.
+- Emplacement : `places[].shelf` = clayette, `places[].rack` = cave (« Cave cuisine », « Cave salle », liste dans `state.cellars`). `AI.pair` propose des vins de la cave selon le repas.
+- Tout ce que l'IA trouve est enregistré (`wine.ai`, `priceLow/priceHigh`, `state.meals`) : ne jamais rappeler Claude sans action de l'utilisateur.

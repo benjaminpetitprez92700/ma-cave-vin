@@ -1,5 +1,6 @@
 import * as L from './logic.js';
 import * as S from './store.js';
+import * as AI from './ai.js';
 
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -7,13 +8,16 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(
 const plural = (n, one, many = one + 's') => `${n.toLocaleString('fr-FR')} ${n > 1 ? many : one}`;
 const bottles = (n) => plural(n, 'bouteille');
 const euros = (n) => n.toLocaleString('fr-FR', { style: 'currency', currency: 'EUR', maximumFractionDigits: n % 1 ? 2 : 0 });
+const range = (w) => (w.priceLow ? (Math.round(w.priceLow) === Math.round(w.priceHigh) ? euros(Math.round(w.priceLow)) : `${Math.round(w.priceLow).toLocaleString('fr-FR')} à ${euros(Math.round(w.priceHigh))}`) : '');
+const priceText = (w) => (w.price !== null ? euros(w.price) : range(w) && `≈ ${range(w)}`);
+const dayFr = (t) => new Date(t).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short', year: 'numeric' });
 const dateFr = (d) => new Date(d + 'T12:00').toLocaleDateString('fr-FR', { day: 'numeric', month: 'short', year: 'numeric' });
 const wineById = (id) => S.state.wines.find((w) => w.id === id);
 
 const REGIONS = ['Alsace', 'Beaujolais', 'Bordeaux', 'Bourgogne', 'Champagne', 'Corse', 'Jura', 'Languedoc', 'Loire', 'Provence', 'Rhône',
   'Roussillon', 'Savoie', 'Sud-Ouest', 'Espagne', 'Italie', 'Portugal'];
-const TITLES = { cave: 'Ma cave', casiers: 'Mes casiers', boire: 'À boire', bilan: 'Bilan' };
-const ui = { tab: 'cave', q: '', color: '', region: '', stock: 'in', sort: 'recent', histMax: 30 };
+const TITLES = { cave: 'Ma cave', casiers: 'Mes clayettes', boire: 'À boire', bilan: 'Tableau de bord' };
+const ui = { tab: 'cave', q: '', color: '', region: '', rack: '', stock: 'in', sort: 'recent', histMax: 30 };
 
 /* ---------- petits morceaux ---------- */
 const svg = (d) => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${d}"/></svg>`;
@@ -30,16 +34,22 @@ function windowText(w) {
   return `${t}${d.estimated ? ' (estimation)' : ''}`;
 }
 const card = (w, extra = '') => {
-  const n = L.qty(w);
+  const n = ui.tab === 'cave' && !extra ? L.qtyIn(w, ui.rack) : L.qty(w);
   return `<li class="card">
     <button class="card-main" data-wine="${w.id}">${bottle(w)}
       <span class="card-txt"><b>${esc(L.fullName(w))}</b>
         <small>${esc([w.producer, w.region].filter(Boolean).join(' · ') || L.COLORS[w.color].label)}</small>
-        ${extra || badge(w)}</span>
+        ${extra || `<span class="tags">${badge(w)}${priceText(w) ? `<small>${priceText(w)}</small>` : ''}</span>`}</span>
       <span class="count" aria-label="${bottles(n)}">${n}</span></button>
     ${n ? `<button class="drink" data-drink="${w.id}" aria-label="Sortir une bouteille de ${esc(w.name)}">${svg('M7 3h10l.5 5a5.500 5.500 0 0 1-11 0zM12 14v7M8 21h8')}</button>` : ''}
   </li>`;
 };
+// Les entrées des caves (Cave cuisine, Cave salle…), avec leur nombre de bouteilles.
+const cellarSwitch = () => {
+  const total = (r) => S.state.wines.reduce((n, w) => n + L.qtyIn(w, r), 0);
+  return `<div class="cellars" role="group" aria-label="Choisir une cave">${['', ...L.cellarNames(S.state)].map((c) => `<button data-cellar="${esc(c)}" aria-pressed="${L.fold(ui.rack) === L.fold(c)}"><strong>${total(c)}</strong>${esc(c || 'Toutes')}</button>`).join('')}</div>`;
+};
+const cellarSelect = (attr, value) => `<select ${attr}><option value="">Choisir la cave</option>${L.cellarNames(S.state).map((c) => `<option${L.fold(c) === L.fold(value) ? ' selected' : ''}>${esc(c)}</option>`).join('')}</select>`;
 async function fillPhotos(root) {
   for (const el of $$('[data-photo]', root)) {
     S.getPhoto(el.dataset.photo).then((p) => {
@@ -105,7 +115,7 @@ document.addEventListener('click', (e) => {
 const lists = () => {
   const opt = (id, arr) => `<datalist id="${id}">${[...new Map(arr.filter(Boolean).map((x) => [L.fold(x), x])).values()].map((x) => `<option value="${esc(x)}">`).join('')}</datalist>`;
   const w = S.state.wines, p = w.flatMap((x) => x.places);
-  return opt('dlRegion', [...REGIONS, ...w.map((x) => x.region)]) + opt('dlProducer', w.map((x) => x.producer)) + opt('dlRack', p.map((x) => x.rack)) + opt('dlShelf', p.map((x) => x.shelf));
+  return opt('dlRegion', [...REGIONS, ...w.map((x) => x.region)]) + opt('dlProducer', w.map((x) => x.producer)) + opt('dlShelf', p.map((x) => x.shelf));
 };
 
 /* ---------- pages ---------- */
@@ -114,25 +124,26 @@ const PAGES = {
     const all = S.state.wines;
     if (!all.length) {
       return `<div class="empty"><div class="rack-row"><i data-color="blanc"></i><i data-color="rouge"></i><i data-color="rose"></i><i class="hole"></i><i data-color="rouge"></i></div>
-        <h2>Ta cave est vide</h2><p>Ajoute ta première bouteille : le nom suffit, tu compléteras plus tard.</p>
+        <h2>Ta cave est vide</h2><p>Photographie une étiquette et Claude remplit la fiche, ou écris juste le nom du vin.</p>
         <button class="btn main" data-new>Ajouter un vin</button><button class="btn" data-backup>J'ai déjà une sauvegarde</button></div>`;
     }
     const regions = [...new Map(all.filter((w) => w.region).map((w) => [L.fold(w.region), w.region])).values()].sort((a, b) => a.localeCompare(b, 'fr'));
     const colors = Object.keys(L.COLORS).filter((c) => all.some((w) => w.color === c));
     const sel = (name, label, opts) => `<select data-filter="${name}" aria-label="${label}">${opts.map(([v, t]) => `<option value="${esc(v)}"${ui[name] === v ? ' selected' : ''}>${esc(t)}</option>`).join('')}</select>`;
-    return `<div class="filters">
-        <input type="search" id="q" placeholder="Nom, domaine, année, casier…" aria-label="Rechercher" value="${esc(ui.q)}">
-        <div class="chips">${colors.map((c) => `<button data-chip="${c}" data-color="${c}" aria-pressed="${ui.color === c}"><i></i>${L.COLORS[c].label}</button>`).join('')}</div>
+    return `${cellarSwitch()}<div class="filters">
+        <input type="search" id="q" placeholder="Nom, année, clayette, plat…" aria-label="Rechercher" value="${esc(ui.q)}">
+        <div class="chips">${colors.map((c) => `<button data-chip="${c}" data-color="${c}" aria-pressed="${ui.color === c}"><i></i>${L.COLORS[c].label} <b>${all.reduce((n, w) => n + (w.color === c ? L.qtyIn(w, ui.rack) : 0), 0)}</b></button>`).join('')}</div>
         <div class="selects">${sel('region', 'Région', [['', 'Régions'], ...regions.map((r) => [r, r])])}
         ${sel('sort', 'Tri', [['recent', 'Récents'], ['nom', 'Nom'], ['millesime', 'Millésime'], ['prix', 'Prix']])}
         ${sel('stock', 'Stock', [['in', 'En cave'], ['out', 'Terminés']])}</div>
       </div><div id="results"></div>`;
   },
   casiers() {
-    const rs = L.racks(S.state.wines);
-    if (!rs.length) return `<div class="empty"><h2>Aucune bouteille rangée</h2><p>Indique un casier et une étagère en ajoutant un vin : tu verras ici où se trouve chaque bouteille.</p><button class="btn main" data-new>Ajouter un vin</button></div>`;
-    return rs.map((r) => `<section class="rack"><h2>${esc(r.name || 'Sans casier')}<small>${bottles(r.qty)}</small></h2>
-      ${r.shelves.map((s) => `<div class="shelf"><h3>${s.name ? `Étagère ${esc(s.name)}` : 'Sans étagère'}</h3><div class="rack-row">
+    const all = L.racks(S.state.wines), rs = all.filter((r) => !ui.rack || L.fold(r.name) === L.fold(ui.rack));
+    if (all.length && !rs.length) return `${cellarSwitch()}<div class="empty"><h2>${esc(ui.rack)} est vide</h2><p>Ajoute un vin et choisis cette cave.</p><button class="btn main" data-new>Ajouter un vin</button></div>`;
+    if (!rs.length) return `<div class="empty"><h2>Aucune bouteille rangée</h2><p>Indique la cave et la clayette en ajoutant un vin : tu verras ici où se trouve chaque bouteille.</p><button class="btn main" data-new>Ajouter un vin</button></div>`;
+    return cellarSwitch() + rs.map((r) => `<section class="rack"><h2>${esc(r.name || 'Cave non précisée')}<small>${bottles(r.qty)}</small></h2>
+      ${r.shelves.map((s) => `<div class="shelf"><h3>${s.name ? esc(L.shelfName(s.name)) : 'Sans clayette'}</h3><div class="rack-row">
         ${s.items.map(({ wine: w, qty }) => {
           const shown = Math.min(qty, 24);
           return `<button data-wine="${w.id}" aria-label="${esc(L.fullName(w))}, ${bottles(qty)}">${`<i data-color="${w.color}"></i>`.repeat(shown)}${qty > shown ? `<em>+${qty - shown}</em>` : ''}</button>`;
@@ -144,7 +155,8 @@ const PAGES = {
     if (!inStock.length) return `<div class="empty"><h2>Rien à déboucher pour l'instant</h2><p>Dès que ta cave se remplit, les vins à ouvrir en priorité s'affichent ici.</p></div>`;
     const end = (w) => L.drinkWindow(w)?.to || 9999, start = (w) => L.drinkWindow(w)?.from || 9999;
     const hint = { depasse: 'Goûte-les sans attendre.', vite: "À ouvrir cette année ou l'année prochaine.", pret: 'Rien ne presse, mais ils sont à point.', garder: 'Encore un peu de patience.', inconnu: 'Ajoute un millésime ou une période pour les suivre.' };
-    return Object.keys(L.STATUS).map((s) => {
+    return `<form class="meal" id="meal"><label for="mealText">Qu'est-ce que tu manges ?</label>
+      <div><input id="mealText" name="meal" required maxlength="300" autocomplete="off" enterkeyhint="search" placeholder="Ex. raclette, sushis, poulet rôti…"><button class="btn main">Choisir</button></div>${S.state.meals.length ? `<div class="chips">${S.state.meals.slice(-4).reverse().map((m) => `<button type="button" data-meal="${esc(m.meal)}">${esc(m.meal)}</button>`).join('')}</div>` : ''}</form>` + Object.keys(L.STATUS).map((s) => {
       const ws = inStock.filter((w) => L.status(w) === s).sort((a, b) => (s === 'garder' ? start(a) - start(b) : end(a) - end(b)));
       return ws.length ? `<section class="group"><h2><span class="dot ${s}"></span>${L.STATUS[s]}<small>${bottles(ws.reduce((n, w) => n + L.qty(w), 0))}</small></h2><p class="hint">${hint[s]}</p>
         <ul class="list">${ws.map((w) => card(w, `<small class="when">${windowText(w) || 'Période inconnue'}</small>`)).join('')}</ul></section>` : '';
@@ -157,8 +169,17 @@ const PAGES = {
     const cols = Object.keys(L.COLORS).filter((c) => s.colors[c]).map((c) => ({ name: L.COLORS[c].label, color: c, qty: s.colors[c] }));
     const regs = s.regions.length > 8 ? [...s.regions.slice(0, 7), { name: 'Autres régions', qty: s.regions.slice(7).reduce((n, r) => n + r.qty, 0) }] : s.regions;
     const hist = [...S.state.history].sort((a, b) => b.date.localeCompare(a.date) || b.at - a.at);
+    const now = (s.status.depasse || 0) + (s.status.vite || 0) + (s.status.pret || 0);
+    const tile = (n, label, attr, color) => `<button class="tile" ${attr}${color ? ` data-color="${color}"` : ''}><strong>${n.toLocaleString('fr-FR')}${color ? '<i></i>' : ''}</strong><span>${label}</span></button>`;
+    const kinds = ['rouge', 'blanc', 'rose', 'bulles', ...['moelleux', 'autre'].filter((c) => s.colors[c])];
+    const row = (w, right) => `<li><button data-wine="${w.id}">${bottle(w)}<span><b>${esc(L.fullName(w))}</b><small>${esc([w.producer, w.region].filter(Boolean).join(' · '))}</small></span>${right}</button></li>`;
     return `<section class="value"><p><strong>${s.bottles.toLocaleString('fr-FR')}</strong> ${s.bottles > 1 ? 'bouteilles' : 'bouteille'}<br><small>${plural(s.wines, 'vin différent', 'vins différents')}</small></p>
-        <p><strong>${euros(Math.round(s.value))}</strong> de valeur<br><small>${s.unpriced ? `sans compter ${bottles(s.unpriced)} sans prix` : "au prix d'achat"}</small></p></section>
+        <p><strong>${s.bottles && s.unpriced === s.bottles ? '–' : euros(Math.round(s.value))}</strong> payés<br><small>${s.unpriced ? `sans compter ${bottles(s.unpriced)} sans prix d'achat` : "au prix d'achat"}</small></p></section>
+      ${s.estimated ? `<p class="estim">Valeur estimée par l'IA : <b>${Math.round(s.estLow).toLocaleString('fr-FR')} à ${euros(Math.round(s.estHigh))}</b> <small>pour ${bottles(s.estimated)}${s.estimated < s.bottles ? ` sur ${s.bottles}` : ''}</small></p>` : ''}
+      ${s.bottles ? `<div class="tiles big">${tile(now, 'À boire maintenant', 'data-tab="boire"')}${tile(s.status.garder || 0, 'À garder', 'data-tab="boire"')}</div>
+      <div class="tiles">${kinds.map((c) => tile(s.colors[c] || 0, c === 'bulles' ? 'Champagne' : L.COLORS[c].label, `data-kind="${c}"`, c)).join('')}</div>` : ''}
+      ${s.best.length ? `<section class="panel"><h2>Tes plus belles bouteilles</h2><ul class="best">${s.best.map((w) => row(w, `<em>${priceText(w)}</em>`)).join('')}</ul><p class="hint">Classées par prix d'achat, ou par estimation (≈) s'il manque.</p></section>` : ''}
+      ${s.loved.length ? `<section class="panel"><h2>Tes vins préférés</h2><ul class="best">${s.loved.map((x) => row(x.wine, stars(Math.round(x.rating)))).join('')}</ul></section>` : ''}
       <p class="year">En ${y} : ${plural(s.added, 'bouteille entrée', 'bouteilles entrées')}, ${plural(s.drunk, 'bouteille bue', 'bouteilles bues')}.</p>
       ${s.bottles ? `<section class="panel"><h2>Par couleur</h2>${bars(cols, s.bottles)}</section><section class="panel"><h2>Par région</h2>${bars(regs, s.bottles)}</section>` : ''}
       <section class="panel"><h2>Journal</h2>${hist.length ? `<ul class="log">${hist.slice(0, ui.histMax).map((h) => logRow(h)).join('')}</ul>` : '<p class="hint">Aucun mouvement pour le moment.</p>'}
@@ -171,8 +192,8 @@ const logRow = (h, inWine) => `<li><button data-log="${h.id}"><span class="log-n
 function renderResults() {
   const box = $('#results');
   if (!box) return;
-  const ws = L.search(S.state.wines, ui), n = ws.reduce((a, w) => a + L.qty(w), 0);
-  const filtered = ui.q || ui.color || ui.region;
+  const ws = L.search(S.state.wines, ui), n = ws.reduce((a, w) => a + L.qtyIn(w, ui.rack), 0);
+  const filtered = ui.rack || ui.q || ui.color || ui.region;
   box.innerHTML = ws.length ? `<p class="total">${ui.stock === 'in' ? `${bottles(n)}, ` : ''}${plural(ws.length, 'vin')}</p><ul class="list">${ws.map((w) => card(w)).join('')}</ul>`
     : `<div class="empty"><h2>${filtered ? 'Aucun vin trouvé' : ui.stock === 'in' ? 'Plus aucune bouteille en cave' : 'Aucun vin terminé'}</h2>${filtered ? '<button class="btn" data-reset>Effacer les filtres</button>' : ''}</div>`;
   fillPhotos(box);
@@ -180,6 +201,7 @@ function renderResults() {
 function render() {
   if (ui.region && !S.state.wines.some((w) => L.fold(w.region) === L.fold(ui.region))) ui.region = '';
   if (ui.color && !S.state.wines.some((w) => w.color === ui.color)) ui.color = '';
+  if (ui.rack && !L.cellarNames(S.state).some((c) => L.fold(c) === L.fold(ui.rack))) ui.rack = '';
   $('#title').textContent = TITLES[ui.tab];
   $$('[data-tab]').forEach((b) => (b.dataset.tab === ui.tab ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current')));
   const m = $('#main');
@@ -203,9 +225,13 @@ function openWine(id) {
     ${w.photo ? `<div class="hero" data-photo="${w.id}" data-full="1"></div>` : ''}
     <div class="wine-head"><h3>${esc(L.fullName(w))}</h3><p>${esc([w.producer, w.region].filter(Boolean).join(' · '))}</p></div>
     <div class="actions"><button class="btn main" data-drink="${id}"${n ? '' : ' disabled'}>Sortir une bouteille</button><button class="btn" data-stock="${id}">Ajouter des bouteilles</button></div>
-    <section><h4>En cave<small>${bottles(n)}${w.price !== null ? `, ${euros(w.price)} pièce` : ''}</small></h4>
+    <section><h4>En cave<small>${bottles(n)}</small></h4>
       ${n ? `<ul class="places">${w.places.map((p) => `<li><span>${esc(L.placeName(p))}</span><b>${p.qty}</b></li>`).join('')}</ul>` : '<p class="hint">Terminé. La fiche et tes notes restent ici.</p>'}</section>
+    <section><h4>Prix d'une bouteille</h4><ul class="places"><li><span>Payé</span><b>${w.price !== null ? euros(w.price) : 'non renseigné'}</b></li><li><span>Fourchette estimée par l'IA</span><b>${range(w) || 'pas encore demandée'}</b></li></ul></section>
     <section><h4>Dégustation${badge(w)}</h4>${win ? `<p>À boire ${windowText(w)}</p>${line}` : '<p class="hint">Ajoute un millésime ou une période pour savoir quand ouvrir ce vin.</p>'}</section>
+    ${[['Description', w.description], ['Avec quoi le boire', w.food], ['Garde envisagée', w.aging], ['Service', w.serving], ['Cépages', w.grapes]]
+      .map(([t, v]) => (v ? `<section><h4>${t}</h4><p class="pre">${esc(v)}</p></section>` : '')).join('')}
+    <section class="ai"><p>${w.aiAt ? `Analysé par l'IA le ${dayFr(w.aiAt)}. Tout est enregistré dans la fiche.` : "L'IA n'a pas encore complété cette fiche."}</p><div class="actions"><button class="btn small" data-reask="${id}">${w.aiAt ? "Redemander à l'IA" : "Remplir avec l'IA"}</button></div></section>
     ${w.notes ? `<section><h4>Notes</h4><p class="pre">${esc(w.notes)}</p></section>` : ''}
     ${hist.length ? `<section><h4>Journal</h4><ul class="log">${hist.map((h) => logRow(h, true)).join('')}</ul></section>` : ''}
     <div class="actions foot"><button class="btn" data-edit="${id}">Modifier la fiche</button><button class="btn danger-txt" data-delete="${id}">Supprimer</button></div>`);
@@ -244,7 +270,7 @@ function openStock(id) {
   const w = wineById(id), p = w.places[0] || S.state.history.findLast?.((h) => h.wineId === id) || {};
   const d = sheet('Ajouter des bouteilles', `<form><p class="lead">${esc(L.fullName(w))}</p>
     <div class="field"><span>Combien ?</span>${stepper('qty', 1)}</div>
-    <div class="two"><label class="field"><span>Casier</span><input name="rack" list="dlRack" maxlength="40" value="${esc(p.rack)}"></label><label class="field"><span>Étagère</span><input name="shelf" list="dlShelf" maxlength="40" value="${esc(p.shelf)}"></label></div>
+    <div class="two"><label class="field"><span>Cave</span>${cellarSelect('name="rack"', p.rack || ui.rack)}</label><label class="field"><span>Clayette</span><input name="shelf" list="dlShelf" maxlength="40" value="${esc(p.shelf)}" placeholder="Ex. 3"></label></div>
     <label class="field"><span>Date</span><input type="date" name="date" value="${L.today()}" max="${L.today()}" required></label>
     <button class="btn main wide">Ajouter à la cave</button>${lists()}</form>`);
   const f = $('form', d);
@@ -258,41 +284,106 @@ function openStock(id) {
   };
 }
 
-function openEdit(id) {
-  const old = id ? wineById(id) : null, w = old || { color: 'rouge', places: [{ rack: '', shelf: '', qty: 1 }] };
-  const row = (p) => `<div class="place-row"><input data-p="rack" list="dlRack" maxlength="40" placeholder="Casier" aria-label="Casier" value="${esc(p.rack)}"><input data-p="shelf" list="dlShelf" maxlength="40" placeholder="Étagère" aria-label="Étagère" value="${esc(p.shelf)}">${stepper('pq', p.qty, 999, 0)}</div>`;
+function openEdit(id, ask = false) {
+  const old = id ? wineById(id) : null, w = old || { color: 'rouge', places: [{ rack: ui.rack || S.state.wines.at(-1)?.places[0]?.rack || '', shelf: '', qty: 1 }] };
+  const row = (p) => `<div class="place-row"><label class="cave"><small>Cave</small>${cellarSelect('data-p="rack"', p.rack)}</label><label><small>Clayette</small><input data-p="shelf" list="dlShelf" maxlength="40" placeholder="Ex. 3" value="${esc(p.shelf)}"></label>${stepper('pq', p.qty, 999, 0)}</div>`;
   const d = sheet(old ? 'Modifier la fiche' : 'Nouveau vin', `<form>
     <div class="photo-edit"><div class="hero" id="pv"${w.photo ? ` data-photo="${w.id}" data-full="1"` : ''}></div>
       <div class="actions"><label class="btn">Photographier<input type="file" accept="image/*" capture="environment" hidden></label><label class="btn">Choisir une photo<input type="file" accept="image/*" hidden></label><button type="button" class="btn danger-txt" id="rmPhoto"${w.photo ? '' : ' hidden'}>Retirer</button></div></div>
+    <section class="ai" id="ai" aria-live="polite"></section>
     <label class="field"><span>Nom du vin</span><input name="name" required maxlength="120" autocomplete="off" value="${esc(w.name)}" placeholder="Ex. Côte-Rôtie"></label>
     <fieldset class="chips"><legend>Couleur</legend>${Object.entries(L.COLORS).map(([k, c]) => `<label data-color="${k}"><input type="radio" name="color" value="${k}"${w.color === k ? ' checked' : ''}><span><i></i>${c.label}</span></label>`).join('')}</fieldset>
     <div class="two"><label class="field"><span>Millésime</span><input name="vintage" inputmode="numeric" pattern="(18|19|20|21)[0-9]{2}" title="Une année, par exemple 2019" maxlength="4" value="${esc(w.vintage)}" placeholder="2019"></label>
-      <label class="field"><span>Prix par bouteille (€)</span><input name="price" inputmode="decimal" pattern="[0-9\\s]+([.,][0-9]{1,2})?" title="Un prix, par exemple 12,50" maxlength="12" value="${esc(w.price ?? '').replace('.', ',')}" placeholder="12,50"></label></div>
+      <label class="field"><span>Prix payé (€)</span><input name="price" inputmode="decimal" pattern="[0-9\\s]+([.,][0-9]{1,2})?" title="Un prix, par exemple 12,50" maxlength="12" value="${esc(w.price ?? '').replace('.', ',')}" placeholder="12,50"></label></div><p class="hint" id="guess"></p>
     <label class="field"><span>Domaine ou château</span><input name="producer" list="dlProducer" maxlength="120" value="${esc(w.producer)}"></label>
     <label class="field"><span>Région</span><input name="region" list="dlRegion" maxlength="120" value="${esc(w.region)}"></label>
+    <label class="field"><span>Cépages</span><input name="grapes" maxlength="200" value="${esc(w.grapes)}" placeholder="Syrah, grenache…"></label>
     <fieldset class="where"><legend>Où sont les bouteilles ?</legend><div id="rows">${(w.places.length ? w.places : [{ rack: '', shelf: '', qty: 0 }]).map(row).join('')}</div><button type="button" class="btn small" id="addRow">Autre emplacement</button></fieldset>
     <fieldset><legend>À boire entre</legend><div class="two"><input name="from" inputmode="numeric" maxlength="4" pattern="(18|19|20|21)[0-9]{2}" title="Une année, par exemple 2026" aria-label="À boire à partir de" value="${esc(w.from)}" placeholder="Année"><input name="to" inputmode="numeric" maxlength="4" pattern="(18|19|20|21)[0-9]{2}" title="Une année, par exemple 2032" aria-label="À boire jusqu'en" value="${esc(w.to)}" placeholder="Année"></div><p class="hint">Laisse vide pour une estimation d'après la couleur et le millésime.</p></fieldset>
-    <label class="field"><span>Notes</span><textarea name="notes" rows="3" maxlength="2000" placeholder="Cépages, accords, où tu l'as acheté…">${esc(w.notes)}</textarea></label>
+    <label class="field"><span>Garde envisagée</span><textarea name="aging" rows="3" maxlength="1000">${esc(w.aging)}</textarea></label>
+    <label class="field"><span>Avec quoi le boire</span><textarea name="food" rows="3" maxlength="1000" placeholder="Gigot, gratin, comté…">${esc(w.food)}</textarea></label>
+    <label class="field"><span>Description</span><textarea name="description" rows="4" maxlength="2000">${esc(w.description)}</textarea></label>
+    <label class="field"><span>Service</span><input name="serving" maxlength="200" value="${esc(w.serving)}" placeholder="16 °C, à carafer 1 h"></label>
+    <label class="field"><span>Notes</span><textarea name="notes" rows="3" maxlength="2000" placeholder="Où tu l'as acheté, qui te l'a offert…">${esc(w.notes)}</textarea></label>
     <div class="save-bar"><button class="btn main wide">${old ? 'Enregistrer' : 'Ajouter à ma cave'}</button></div>${lists()}</form>`, 'full');
   const f = $('form', d), pv = $('#pv', d);
+  let est = { priceLow: w.priceLow, priceHigh: w.priceHigh, aiAt: w.aiAt }; // fourchette de prix et date de l'analyse
+  const showEst = () => { $('#guess', d).textContent = est.priceLow ? `Fourchette estimée par l'IA : ${range(est)}` : "Laisse vide si tu ne connais pas le prix payé : l'IA estimera une fourchette."; };
+  showEst();
   let photo; // undefined : inchangée, null : retirée
   fillPhotos(d);
   const read = () => ({
     name: f.name.value, producer: f.producer.value, region: f.region.value, color: f.color.value, vintage: f.vintage.value, price: f.price.value,
-    from: f.from.value, to: f.to.value, notes: f.notes.value,
+    from: f.from.value, to: f.to.value, notes: f.notes.value, grapes: f.grapes.value,
+    description: f.description.value, food: f.food.value, aging: f.aging.value, serving: f.serving.value, ...est,
     places: $$('.place-row', f).map((r) => ({ rack: $('[data-p=rack]', r).value, shelf: $('[data-p=shelf]', r).value, qty: $('[name=pq]', r).value })),
   });
   // form.name renvoie bien le champ « name », car un champ nommé masque la propriété du formulaire.
   const start = JSON.stringify(read());
   d.isDirty = () => photo !== undefined || JSON.stringify(read()) !== start;
   $('#addRow', d).onclick = () => { $('#rows', d).insertAdjacentHTML('beforeend', row({ rack: '', shelf: '', qty: 1 })); };
-  $$('input[type=file]', d).forEach((i) => {
+
+  // --- analyse de l'étiquette par Claude ---
+  const box = $('#ai', d), filled = { ...w.ai }; // filled : ce que l'IA a écrit, pour ne jamais écraser ce que tu as tapé
+  let back = null, colorTouched = !!old, run = null;
+  $$('[name=color]', f).forEach((r) => { r.onchange = () => { colorTouched = true; }; });
+  d.addEventListener('close', () => run?.abort());
+  const BACK = `<label class="btn small">Photographier aussi le dos<input type="file" accept="image/*" capture="environment" data-back hidden></label>`;
+  const idle = (msg = 'Claude lit l’étiquette et remplit la fiche : accords, garde, description.', cls = '', extra = '') => {
+    box.className = 'ai ' + cls;
+    box.innerHTML = `<p>${esc(msg)}</p><div class="actions"><button type="button" class="btn small" data-scan>${cls ? 'Relancer l’analyse' : 'Remplir avec l’IA'}</button>${extra}</div>`;
+  };
+  const fill = (name, v) => {
+    const el = f.elements[name], s = v ? String(v) : '';
+    if (!s || (el.value.trim() && el.value !== filled[name])) return;
+    el.value = filled[name] = el.maxLength > 0 ? s.slice(0, el.maxLength) : s;
+  };
+  async function scan() {
+    if (run) return;
+    if (!AI.getKey()) return openKey(() => { if (d.isConnected) scan(); });
+    const cur = photo === undefined && old?.photo ? await S.getPhoto(old.id) : photo;
+    const photos = [cur?.scan || cur?.full, back?.scan].filter(Boolean);
+    if (!photos.length && !f.elements.name.value.trim()) return toast("Prends d'abord une photo, ou écris au moins le nom du vin.");
+    run = new AbortController();
+    box.className = 'ai busy';
+    box.innerHTML = '<p>Claude regarde ta bouteille… (souvent moins d’une minute)</p><div class="load"></div>';
+    try {
+      const typed = (n) => (f.elements[n].value !== filled[n] ? f.elements[n].value.trim() : '');
+      const r = await AI.identify({ photos, signal: run.signal, known: { nom: typed('name'), domaine: typed('producer'), millésime: typed('vintage'), région: typed('region'), couleur: colorTouched ? L.COLORS[f.color.value].label : '' } });
+      if (!d.isConnected) return;
+      for (const k of ['name', 'producer', 'region', 'grapes', 'description', 'food', 'aging', 'serving']) fill(k, r[k]);
+      fill('vintage', L.parseYear(r.vintage));
+      // la période va par deux : on ne mélange pas une année tapée et une année proposée
+      if (['from', 'to'].every((k) => !f.elements[k].value || f.elements[k].value === filled[k])) { fill('from', L.parseYear(r.from)); fill('to', L.parseYear(r.to)); }
+      if (!colorTouched) f.color.value = r.color;
+      est = { priceLow: r.price_low || est.priceLow, priceHigh: r.price_high || est.priceHigh, aiAt: Date.now() };
+      showEst();
+      const head = { sure: 'Bouteille reconnue.', moyenne: 'Bouteille reconnue en partie.', faible: 'Reconnaissance incertaine.' }[r.confidence];
+      idle(`${head} ${r.check || (f.vintage.value ? 'Relis la fiche avant d’enregistrer.' : 'Pense à ajouter le millésime.')}`, r.confidence === 'sure' ? 'ok' : 'warn', back ? '' : BACK);
+    } catch (e) {
+      if (!d.isConnected || e.code === 'abort') return;
+      idle(e.message || "L'analyse n'a pas fonctionné. Réessaie.", 'warn', e.code === 'auth' ? '<button type="button" class="btn small" data-key>Changer la clé</button>' : '');
+    } finally { run = null; }
+  }
+  idle(AI.getKey() ? undefined : "Connecte Claude : il lit l'étiquette et remplit la fiche (accords, garde, prix).");
+  if (ask) scan();
+  box.onclick = (e) => {
+    if (e.target.closest('[data-scan]')) scan();
+    if (e.target.closest('[data-key]')) openKey(() => { if (d.isConnected) scan(); });
+  };
+  box.onchange = async (e) => {
+    if (!e.target.files?.[0]) return;
+    try { back = await S.readPhoto(e.target.files[0]); scan(); } catch { toast("Cette image n'a pas pu être ouverte. Essaie avec une autre photo."); }
+  };
+  $$('.photo-edit input[type=file]', d).forEach((i) => {
     i.onchange = async () => {
       if (!i.files[0]) return;
       try {
         photo = await S.readPhoto(i.files[0]);
         const img = new Image(); img.alt = ''; img.src = photo.full;
         pv.replaceChildren(img); pv.removeAttribute('data-photo'); $('#rmPhoto', d).hidden = false;
+        back = null;
+        if (!old && AI.getKey()) { run?.abort(); run = null; scan(); } // nouveau vin : la fiche se remplit toute seule
       } catch { toast("Cette image n'a pas pu être ouverte. Essaie avec une autre photo."); }
       i.value = '';
     };
@@ -303,7 +394,7 @@ function openEdit(id) {
     e.preventDefault();
     if (saving) return;
     saving = true;
-    const v = read(), next = L.cleanWine({ ...(old || {}), ...v, places: old ? v.places : [] });
+    const v = read(), next = L.cleanWine({ ...(old || {}), ...v, ai: filled, places: old ? v.places : [] });
     let photoFailed = false;
     if (photo) { try { await S.setPhoto(next.id, photo); next.photo = Date.now(); } catch { photoFailed = true; } }
     if (photo === null) { await S.deletePhoto(next.id); next.photo = 0; }
@@ -333,7 +424,64 @@ function openLog(id) {
   });
 }
 
-/* ---------- sauvegarde ---------- */
+/* ---------- quel vin avec ce plat ? ---------- */
+function openMeal(meal) {
+  const d = sheet('Quel vin avec ça ?', `<p class="lead">${esc(meal)}</p><div data-out aria-live="polite"></div>`), out = $('[data-out]', d);
+  const ctl = new AbortController();
+  d.addEventListener('close', () => ctl.abort());
+  const known = () => S.state.meals.find((m) => L.fold(m.meal) === L.fold(meal));
+  const show = (m) => {
+    const picks = m.picks.map((p) => ({ ...p, wine: wineById(p.wineId) })).filter((p) => p.wine && L.qty(p.wine)), gone = m.picks.length - picks.length;
+    out.innerHTML = `${picks.length ? `<ol class="picks">${picks.map((p) => `<li><ul class="list">${card(p.wine, `<small class="when">${esc(p.wine.places.map(L.placeName).join(' ; '))}</small>${badge(p.wine)}`)}</ul>
+      <p>${esc(p.why)}</p>${p.serving ? `<p class="hint">${esc(p.serving)}</p>` : ''}</li>`).join('')}</ol>` : gone ? "<p>Les bouteilles conseillées ne sont plus en cave.</p>" : '<p>Aucune bouteille de ta cave ne va vraiment avec ce plat.</p>'}${m.advice ? `<p class="hint">${esc(m.advice)}</p>` : ''}
+      <section class="ai"><p>Conseil enregistré le ${dayFr(m.at)}.${gone && picks.length ? ' Une bouteille conseillée n’est plus en cave.' : ''}</p><div class="actions"><button class="btn small" data-again>Redemander à l'IA</button></div></section>`;
+    $('[data-again]', out).onclick = run;
+    fillPhotos(out);
+  };
+  const run = async () => {
+    if (!AI.getKey()) return openKey(() => { if (d.isConnected) run(); });
+    const wines = S.state.wines.filter(L.qty);
+    if (!wines.length) { out.innerHTML = "<p>Ta cave est vide pour l'instant.</p>"; return; }
+    out.innerHTML = '<section class="ai busy"><p>Claude regarde ce que tu as en cave…</p><div class="load"></div></section>';
+    try {
+      const { picks, advice } = await AI.pair({ meal, wines, signal: ctl.signal });
+      if (!d.isConnected) return;
+      const m = { meal, at: Date.now(), advice, picks: picks.map((p) => ({ wineId: p.wine.id, why: p.why, serving: p.serving })) };
+      S.state.meals = [...S.state.meals.filter((x) => x !== known()), m].slice(-20);
+      commit();
+      show(m);
+    } catch (e) {
+      if (!d.isConnected || e.code === 'abort') return;
+      out.innerHTML = `<section class="ai warn"><p>${esc(e.message || "La recherche n'a pas fonctionné.")}</p><div class="actions"><button class="btn small" data-again>Réessayer</button>${e.code === 'auth' ? '<button class="btn small" data-key>Changer la clé</button>' : ''}</div></section>`;
+      $('[data-again]', out).onclick = run;
+      if (e.code === 'auth') $('[data-key]', out).onclick = () => openKey(() => { if (d.isConnected) run(); });
+    }
+  };
+  if (known()) show(known()); else { out.innerHTML = '<section class="ai"><p>Connecte Claude pour qu’il choisisse dans ta cave.</p><div class="actions"><button class="btn small" data-again>Connecter Claude</button></div></section>'; $('[data-again]', out).onclick = run; if (AI.getKey()) run(); }
+}
+
+/* ---------- clé Claude ---------- */
+function openKey(done) {
+  // Sur le site web, King Game Arena partage le même espace : on propose sa clé si elle existe.
+  let other = '';
+  try { other = localStorage.getItem('kga.claudeKey') || ''; } catch { /* rien */ }
+  const d = sheet('Connecter Claude', `<form><p>Pour lire tes étiquettes et choisir un vin selon ton repas, l'appli utilise ton compte Anthropic. Une analyse coûte en général moins d'un centime, payé sur ce compte. Les résultats sont enregistrés : Claude n'est rappelé que si tu le demandes.</p>
+    <ol><li>Ouvre <a href="https://platform.claude.com/settings/keys" target="_blank" rel="noopener">platform.claude.com</a> et crée une clé.</li><li>Ajoute un peu de crédit (Billing).</li><li>Colle la clé ici.</li></ol>
+    <label class="field"><span>Clé API</span><input type="password" name="key" required autocomplete="off" spellcheck="false" placeholder="sk-ant-…" value="${esc(AI.getKey() || other)}"></label>
+    <p class="hint">La clé reste sur cet appareil. Elle n'est pas dans la sauvegarde exportée. Une photo part chez Claude quand tu lances une analyse (automatique pour un nouveau vin), et la liste de tes vins quand tu demandes un accord.</p>
+    <button class="btn main wide">Enregistrer la clé</button></form>`);
+  const f = $('form', d);
+  f.key.oninput = () => f.key.setCustomValidity('');
+  f.onsubmit = (e) => {
+    e.preventDefault();
+    const k = f.key.value.trim();
+    if (!/^sk-ant-[\w-]+$/.test(k)) { f.key.setCustomValidity('Une clé Anthropic commence par « sk-ant- ».'); f.key.reportValidity(); return; }
+    if (!AI.setKey(k)) return toast("La clé n'a pas pu être enregistrée.");
+    d.close(); toast('Clé enregistrée'); done?.();
+  };
+}
+
+/* ---------- réglages et sauvegarde ---------- */
 async function doExport() {
   const name = `ma-cave-${L.today()}.json`, data = await S.exportText();
   const fs = S.plugin('Filesystem'), share = S.plugin('Share');
@@ -349,16 +497,46 @@ async function doExport() {
   toast('Sauvegarde téléchargée');
 }
 function openBackup() {
-  const d = sheet('Sauvegarde', `<p>Ta cave est enregistrée seulement sur cet appareil. Garde une copie de temps en temps, surtout avant de changer de téléphone ou de désinstaller l'appli.</p>
+  const key = AI.getKey(), cost = AI.totalCost();
+  const d = sheet('Réglages', `<h3>Sommelier Claude</h3>
+    ${key ? `<fieldset class="seg"><legend>Qualité de l'analyse</legend>${Object.entries(AI.MODELS).map(([k, m]) => `<label><input type="radio" name="mode" value="${k}"${AI.getMode() === k ? ' checked' : ''}><span>${m.label}</span></label>`).join('')}</fieldset>
+      <p class="hint">« Plus précis » coûte environ vingt fois plus : à garder pour une étiquette difficile. Dépensé sur cet appareil : environ ${cost.toLocaleString('fr-FR', { maximumFractionDigits: 3, minimumFractionDigits: 2 })} $.</p>
+      <div class="actions"><button class="btn" data-setkey>Changer la clé</button><button class="btn danger-txt" data-rmkey>Retirer la clé</button></div>`
+    : `<p>Connecte Claude pour remplir tes fiches à partir d'une photo et trouver le bon vin pour ton repas.</p><button class="btn wide" data-setkey>Connecter Claude</button>`}
+    <h3>Mes caves</h3><div class="cellar-edit">${L.cellarNames(S.state).map((c) => `<input data-cellar-name="${esc(c)}" maxlength="40" aria-label="Nom de la cave" value="${esc(c)}">`).join('')}</div>
+    <p class="hint">Touche un nom pour le changer. Efface-le pour retirer une cave vide.</p><button class="btn wide" data-addcellar>Ajouter une cave</button>
+    <h3>Sauvegarde</h3><p>Ta cave est enregistrée seulement sur cet appareil. Garde une copie de temps en temps, surtout avant de changer de téléphone ou de désinstaller l'appli.</p>
     <button class="btn main wide" data-exp${S.state.wines.length ? '' : ' disabled'}>Exporter ma cave</button><p class="hint">Un fichier avec tes vins, tes photos et ton journal, à envoyer par mail ou à ranger dans ton Drive.</p>
     <label class="btn wide">Importer une sauvegarde<input type="file" hidden></label><p class="hint">La sauvegarde remplace la cave de cet appareil.</p>`);
+  $('[data-addcellar]', d).onclick = async () => {
+    let n = L.cellarNames(S.state).length + 1;
+    while (L.cellarNames(S.state).some((c) => L.fold(c) === `cave ${n}`)) n++;
+    S.state.cellars = [...L.cellarNames(S.state), `Cave ${n}`];
+    d.close(); commit(); openBackup();
+    const i = $$('[data-cellar-name]').at(-1); i.focus(); i.select();
+  };
+  $$('[data-cellar-name]', d).forEach((i) => {
+    i.onchange = () => {
+      const old = i.dataset.cellarName, name = i.value.trim();
+      if (!name) {
+        if (S.state.wines.some((w) => L.qtyIn(w, old))) { i.value = old; return toast('Il reste des bouteilles dans cette cave.'); }
+        S.state.cellars = S.state.cellars.filter((c) => L.fold(c) !== L.fold(old)); i.remove(); return commit();
+      }
+      if (!L.renameCellar(S.state, old, name)) { i.value = old; return toast('Une autre cave porte déjà ce nom.'); }
+      if (L.fold(ui.rack) === L.fold(old)) ui.rack = name;
+      i.dataset.cellarName = name; commit();
+    };
+  });
+  $$('[name=mode]', d).forEach((r) => { r.onchange = () => AI.setMode(r.value); });
+  $('[data-setkey]', d).onclick = () => { d.close(); openKey(); };
+  if (key) $('[data-rmkey]', d).onclick = () => { AI.setKey(''); d.close(); toast('Clé retirée de cet appareil'); };
   $('[data-exp]', d).onclick = async (e) => {
     const b = e.currentTarget;
     b.disabled = true;
     try { await doExport(); } catch { toast("L'export n'a pas fonctionné. Réessaie."); }
     b.disabled = false;
   };
-  $('input', d).onchange = async (e) => {
+  $('input[type=file]', d).onchange = async (e) => {
     const file = e.target.files[0];
     e.target.value = '';
     if (!file) return;
@@ -386,9 +564,13 @@ document.addEventListener('click', async (e) => {
   else if (s.drink) openDrink(s.drink);
   else if (s.stock) openStock(s.stock);
   else if (s.edit) openEdit(s.edit);
+  else if (s.reask) openEdit(s.reask, true);
+  else if (s.meal) openMeal(s.meal);
+  else if ('cellar' in s) { ui.rack = s.cellar; render(); }
+  else if (s.kind) { Object.assign(ui, { color: s.kind, rack: '', q: '', region: '', stock: 'in' }); go('cave'); }
   else if (s.log) openLog(s.log);
   else if (s.chip) { ui.color = ui.color === s.chip ? '' : s.chip; $$('[data-chip]').forEach((c) => c.setAttribute('aria-pressed', c.dataset.chip === ui.color)); renderResults(); }
-  else if ('reset' in s) { ui.q = ui.color = ui.region = ''; render(); }
+  else if ('reset' in s) { ui.q = ui.color = ui.region = ui.rack = ''; render(); }
   else if ('more' in s) { ui.histMax += 50; render(); }
   else if (s.delete) {
     const w = wineById(s.delete), n = L.qty(w);
@@ -396,6 +578,12 @@ document.addEventListener('click', async (e) => {
     S.state.wines.splice(S.state.wines.indexOf(w), 1);
     closeAll(); S.deletePhoto(w.id); commit(); toast('Fiche supprimée');
   }
+});
+document.addEventListener('submit', (e) => {
+  if (e.target.id !== 'meal') return;
+  e.preventDefault();
+  const m = e.target.meal.value.trim();
+  if (m) openMeal(m);
 });
 document.addEventListener('input', (e) => { if (e.target.id === 'q') { ui.q = e.target.value; renderResults(); } });
 document.addEventListener('change', (e) => { const k = e.target.dataset?.filter; if (k) { ui[k] = e.target.value; renderResults(); } });

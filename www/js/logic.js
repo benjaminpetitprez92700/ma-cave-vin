@@ -4,7 +4,7 @@ export const COLORS = {
   rouge: { label: 'Rouge', hex: '#8e1b3a', keep: [3, 10] },
   blanc: { label: 'Blanc', hex: '#d9b843', keep: [1, 5] },
   rose: { label: 'Rosé', hex: '#e58a86', keep: [0, 2] },
-  bulles: { label: 'Pétillant', hex: '#a9b665', keep: [1, 5] },
+  bulles: { label: 'Champagne et bulles', hex: '#a9b665', keep: [1, 5] },
   moelleux: { label: 'Moelleux', hex: '#c77a1c', keep: [4, 20] },
   autre: { label: 'Autre', hex: '#7b7480', keep: null },
 };
@@ -13,9 +13,13 @@ export const STATUS = {
 };
 export const REASONS = { bue: 'Bue', offerte: 'Offerte', autre: 'Autre' };
 
+export const CELLARS = ['Cave cuisine', 'Cave salle']; // au départ ; modifiables dans les réglages
+
 let seq = 0;
 export const newId = () => Date.now().toString(36) + (seq++).toString(36) + Math.random().toString(36).slice(2, 7);
-export const emptyState = () => ({ version: 1, wines: [], history: [] });
+export const emptyState = () => ({ version: 1, wines: [], history: [], meals: [], cellars: [...CELLARS] });
+// Champs que l'IA peut remplir. On garde ce qu'elle a écrit (wine.ai) pour ne remplacer que ça quand on lui redemande.
+export const AI_FIELDS = ['name', 'producer', 'vintage', 'region', 'grapes', 'description', 'food', 'aging', 'serving', 'from', 'to'];
 
 export const today = (d = new Date()) =>
   `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
@@ -35,6 +39,7 @@ export function parseYear(v) {
   return n !== null && Number.isInteger(n) && n >= 1800 && n <= 2200 ? n : null;
 }
 const count = (v) => Math.min(9999, Math.max(0, Math.floor(Number(v)) || 0));
+const uniq = (names) => [...new Map(names.filter(Boolean).map((n) => [fold(n), n])).values()];
 const placeKey = (p) => fold(p.rack) + '\u0000' + fold(p.shelf);
 
 // Regroupe les lignes qui désignent le même endroit et retire celles qui sont vides.
@@ -52,11 +57,17 @@ export function cleanPlaces(places) {
 export function cleanWine(w) {
   let from = parseYear(w.from), to = parseYear(w.to);
   if (from && to && from > to) [from, to] = [to, from];
+  let low = parseNumber(w.priceLow) || null, high = parseNumber(w.priceHigh) || null;
+  if (low && high && low > high) [low, high] = [high, low];
   return {
     id: validId(w.id) ? w.id : newId(),
     name: text(w.name) || 'Vin sans nom', producer: text(w.producer), region: text(w.region),
     vintage: parseYear(w.vintage), color: Object.hasOwn(COLORS, w.color) ? w.color : 'autre',
-    price: parseNumber(w.price), from, to, notes: text(w.notes, 2000), places: cleanPlaces(w.places),
+    price: parseNumber(w.price), from, to, notes: text(w.notes, 2000),
+    grapes: text(w.grapes, 200), description: text(w.description, 2000), food: text(w.food, 1000), aging: text(w.aging, 1000), serving: text(w.serving, 200),
+    places: cleanPlaces(w.places),
+    priceLow: low ?? high, priceHigh: high ?? low, aiAt: Number(w.aiAt) || 0,
+    ai: Object.fromEntries(AI_FIELDS.filter((k) => w.ai && Object.hasOwn(w.ai, k)).map((k) => [k, text(w.ai[k], 2000)])),
     created: Number(w.created) || Date.now(), photo: Number(w.photo) || 0,
   };
 }
@@ -74,12 +85,33 @@ export function cleanState(raw) {
     date: /^\d{4}-\d\d-\d\d$/.test(h.date) ? h.date : today(), rating: Math.min(5, count(h.rating)),
     note: text(h.note, 2000), rack: text(h.rack, 40), shelf: text(h.shelf, 40), at: Number(h.at) || 0,
   }));
-  return { version: 1, wines, history };
+  const meals = (Array.isArray(raw.meals) ? raw.meals : []).filter((m) => m && typeof m === 'object' && text(m.meal, 300)).slice(-20).map((m) => ({
+    meal: text(m.meal, 300), at: Number(m.at) || 0, advice: text(m.advice, 1000),
+    picks: (Array.isArray(m.picks) ? m.picks : []).slice(0, 3).map((p) => ({ wineId: text(p?.wineId, 60), why: text(p?.why, 1000), serving: text(p?.serving, 200) })),
+  }));
+  const cellars = Array.isArray(raw.cellars) ? uniq(raw.cellars.map((c) => text(c, 40))) : [...CELLARS];
+  return { version: 1, wines, history, meals, cellars };
 }
 
 export const qty = (w) => w.places.reduce((n, p) => n + p.qty, 0);
+export const qtyIn = (w, rack) => (rack ? w.places.reduce((n, p) => n + (fold(p.rack) === fold(rack) ? p.qty : 0), 0) : qty(w));
+// Les caves déclarées, plus celles qui contiennent encore des bouteilles.
+export const cellarNames = (state) => uniq([...state.cellars, ...state.wines.flatMap((w) => w.places.map((p) => p.rack))]);
+export function renameCellar(state, from, to) {
+  to = text(to, 40);
+  if (!to || (fold(to) !== fold(from) && cellarNames(state).some((c) => fold(c) === fold(to)))) return false;
+  const is = (x) => fold(x) === fold(from);
+  state.cellars = uniq(cellarNames(state).map((c) => (is(c) ? to : c)));
+  for (const w of state.wines) for (const p of w.places) if (is(p.rack)) p.rack = to;
+  for (const h of state.history) if (is(h.rack)) h.rack = to;
+  return true;
+}
+// Prix qui sert au classement : celui payé, sinon le milieu de la fourchette estimée.
+export const worth = (w) => w.price ?? (w.priceLow ? (w.priceLow + w.priceHigh) / 2 : null);
 export const fullName = (w) => [w.name, w.vintage].filter(Boolean).join(' ');
-export const placeName = (p) => [p.rack, p.shelf && `étagère ${p.shelf}`].filter(Boolean).join(', ') || 'Non rangé';
+// « 3 » devient « Clayette 3 » ; un nom complet (« Étagère du haut ») reste tel quel.
+export const shelfName = (s) => (!s ? '' : /^(clayette|layette|etagere|tiroir|niveau|rangee)/.test(fold(s)) ? s : `Clayette ${s}`);
+export const placeName = (p) => [p.rack, shelfName(p.shelf)].filter(Boolean).join(', ') || 'Non rangé';
 
 // Période de dégustation : celle saisie, sinon une estimation d'après la couleur et le millésime.
 export function drinkWindow(w) {
@@ -97,20 +129,21 @@ export function status(w, year = new Date().getFullYear()) {
   return 'pret';
 }
 
-export function search(wines, { q = '', color = '', region = '', stock = 'in', sort = 'recent' } = {}) {
+export function search(wines, { q = '', color = '', region = '', rack = '', stock = 'in', sort = 'recent' } = {}) {
   const words = fold(q).split(/\s+/).filter(Boolean);
   const out = wines.filter((w) => {
     if (stock === 'in' ? !qty(w) : qty(w)) return false;
+    if (rack && stock === 'in' && !qtyIn(w, rack)) return false;
     if (color && w.color !== color) return false;
     if (region && fold(w.region) !== fold(region)) return false;
-    const hay = fold([w.name, w.producer, w.region, w.vintage, COLORS[w.color].label, w.notes, ...w.places.map(placeName)].join(' '));
+    const hay = fold([w.name, w.producer, w.region, w.vintage, COLORS[w.color].label, w.notes, w.grapes, w.food, ...w.places.map(placeName)].join(' '));
     return words.every((x) => hay.includes(x));
   });
   const by = {
     recent: (a, b) => b.created - a.created,
     nom: (a, b) => a.name.localeCompare(b.name, 'fr'),
     millesime: (a, b) => (a.vintage || 9999) - (b.vintage || 9999),
-    prix: (a, b) => (b.price ?? -1) - (a.price ?? -1),
+    prix: (a, b) => (worth(b) ?? -1) - (worth(a) ?? -1),
   };
   return out.sort(by[sort] || by.recent);
 }
@@ -171,7 +204,7 @@ export function racks(wines) {
 }
 
 export function stats(state, year = new Date().getFullYear()) {
-  const s = { bottles: 0, wines: 0, value: 0, unpriced: 0, colors: {}, regions: [], drunk: 0, added: 0 };
+  const s = { bottles: 0, wines: 0, value: 0, unpriced: 0, colors: {}, status: {}, regions: [], drunk: 0, added: 0, estLow: 0, estHigh: 0, estimated: 0, best: [], loved: [] };
   const regions = new Map();
   for (const w of state.wines) {
     const n = qty(w);
@@ -179,11 +212,19 @@ export function stats(state, year = new Date().getFullYear()) {
     s.bottles += n; s.wines++;
     if (w.price === null) s.unpriced += n; else s.value += n * w.price;
     s.colors[w.color] = (s.colors[w.color] || 0) + n;
+    const st = status(w, year);
+    s.status[st] = (s.status[st] || 0) + n;
+    if (w.priceLow) { s.estLow += n * w.priceLow; s.estHigh += n * w.priceHigh; s.estimated += n; }
     const k = fold(w.region);
     if (!regions.has(k)) regions.set(k, { name: w.region || 'Région non renseignée', qty: 0 });
     regions.get(k).qty += n;
   }
   s.regions = [...regions.values()].sort((a, b) => b.qty - a.qty);
+  s.best = state.wines.filter((w) => qty(w) && worth(w) !== null).sort((a, b) => worth(b) - worth(a)).slice(0, 5);
+  const notes = new Map();
+  for (const h of state.history) if (h.rating) notes.set(h.wineId, [...(notes.get(h.wineId) || []), h.rating]);
+  s.loved = state.wines.filter((w) => notes.has(w.id)).map((w) => { const r = notes.get(w.id); return { wine: w, rating: r.reduce((a, b) => a + b, 0) / r.length }; })
+    .sort((a, b) => b.rating - a.rating).slice(0, 5);
   for (const h of state.history) if (h.date.startsWith(String(year))) {
     if (h.type === 'in') s.added += h.qty; else if (h.reason === 'bue') s.drunk += h.qty;
   }

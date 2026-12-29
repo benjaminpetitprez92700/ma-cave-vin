@@ -143,9 +143,8 @@ legend { margin-bottom: 7px; }
 .stepper input { border: 0; background: none; text-align: center; padding: 0; min-height: 46px; appearance: textfield; -moz-appearance: textfield; }
 .stepper input::-webkit-inner-spin-button { display: none; }
 #rows { display: grid; gap: 12px; margin-bottom: 10px; }
-.place-row { display: grid; grid-template-columns: 1fr 1fr 126px; gap: 8px; }
-.place-row .stepper { width: 126px; } .place-row .stepper button { width: 40px; }
-@media (max-width: 350px) { .place-row { grid-template-columns: 1fr 1fr; } }
+.place-row { display: grid; align-items: end; grid-template-columns: 1fr 148px; gap: 8px; }
+.place-row .cave { grid-column: 1 / -1; }
 .seg { display: flex; flex-wrap: wrap; gap: 8px; } .seg legend { margin-bottom: 7px; }
 .seg label { flex: 1; position: relative; }
 .seg span { display: grid; place-items: center; min-height: 46px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); }
@@ -172,3 +171,38 @@ h4 { display: flex; align-items: center; justify-content: space-between; gap: 10
 #toast { position: fixed; inset: auto 0 calc(env(safe-area-inset-bottom) + 86px); margin: 0 auto; width: max-content; max-width: calc(100% - 32px); border: 1px solid rgb(255 255 255 / .22); padding: 12px 16px; border-radius: 12px; background: #251a20; color: #fff; gap: 16px; align-items: center; display: none; box-shadow: 0 6px 24px rgb(0 0 0 / .3); z-index: 9; }
 #toast.on { display: flex; }
 #toast button { font-weight: 700; color: #f4b9c7; min-height: 44px; padding: 0 6px; margin: -10px 0; }
+
+.sheet section.ai { border: 0; border-radius: 14px; background: var(--soft); padding: 14px; display: grid; gap: 10px; }
+.ai .btn { background: var(--card); }
+.sheet section.ai.ok { background: var(--ld6); } .sheet section.ai.warn { background: var(--ld2); }
+.load { height: 6px; border-radius: 3px; overflow: hidden; background: var(--card); }
+.load::after { content: ''; display: block; width: 40%; height: 100%; border-radius: 3px; background: var(--accent); animation: load 1.4s ease-in-out infinite alternate; }
+@keyframes load { from { transform: translateX(-20%); } to { transform: translateX(170%); } }
+@media (prefers-reduced-motion: reduce) { .load::after { animation: none; width: 100%; opacity: .5; } }
+.link { color: var(--accent); font-weight: 600; text-decoration: underline; min-height: 44px; }
+.sheet a { color: var(--accent); }
+.sheet ol { padding-left: 22px; display: grid; gap: 4px; }
+.sheet-body > h3:not(:first-child) { border-top: 1px solid var(--line); padding-top: 16px; }
+.meal { background: var(--card); border-radius: 14px; padding: 14px; margin-bottom: 24px; display: grid; gap: 10px; }
+.meal label { font: 400 20px/1.2 var(--serif); }
+.meal > div { display: flex; gap: 8px; } .meal input { flex: 1; min-width: 0; background: var(--bg); }
+.sheet .picks { list-style: none; padding: 0; gap: 20px; } .picks li { min-width: 0; } .picks li > p { margin-top: 8px; }
+.tags { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; }
+.estim { margin: 10px 4px 0; }
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(76px, 1fr)); gap: 8px; margin: 8px 0 12px; }
+.tiles.big { grid-template-columns: 1fr 1fr; margin: 18px 0 0; }
+.tile { background: var(--card); border-radius: 14px; padding: 12px; display: grid; align-content: start; gap: 2px; min-width: 0; font-size: 14px; }
+.tile strong { font: 400 26px/1.1 var(--serif); } .big .tile strong { font-size: 34px; }
+.tile strong { display: flex; align-items: center; gap: 8px; } .tiles:not(.big) .tile { padding: 11px 9px; } .tiles:not(.big) .tile span { font-size: 13px; letter-spacing: -.01em; }
+.tile i { width: 10px; height: 10px; border-radius: 50%; background: var(--c); flex: none; }
+.best li + li { border-top: 1px solid var(--line); }
+.best button { display: flex; align-items: center; gap: 12px; width: 100%; padding: 9px 0; }
+.best button > span:nth-child(2) { flex: 1; min-width: 0; display: grid; overflow-wrap: anywhere; }
+.best .pic { width: 36px; height: 48px; } .best .pic svg { height: 40px; }
+.best b { font: 400 16px/1.25 var(--serif); } .best em { font-style: normal; font-weight: 650; text-align: right; max-width: 40%; }
+.best + .hint { margin-top: 8px; font-size: 14px; }
+.cellars { display: flex; gap: 8px; overflow-x: auto; margin-bottom: 12px; scrollbar-width: none; }
+.cellars button { flex: 1 0 auto; min-width: 88px; padding: 10px 12px; border-radius: 14px; background: var(--card); display: grid; text-align: center; font-size: 15px; }
+.cellars strong { font: 400 24px/1.15 var(--serif); }
+.cellars [aria-pressed=true] { background: var(--accent); color: var(--on-accent); }
+.cellar-edit { display: grid; gap: 8px; }

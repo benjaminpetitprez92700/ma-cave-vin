@@ -46,7 +46,7 @@ async function tx(mode, fn) {
   });
 }
 export const getPhoto = (id) => tx('readonly', (s) => s.get(id)).catch(() => null);
-export const setPhoto = (id, data) => tx('readwrite', (s) => s.put(data, id));
+export const setPhoto = (id, { full, thumb }) => tx('readwrite', (s) => s.put({ full, thumb }, id));
 export const deletePhoto = (id) => tx('readwrite', (s) => s.delete(id)).catch(() => {});
 
 function resize(img, max, q) {
@@ -64,7 +64,8 @@ export async function readPhoto(file) {
     const img = new Image();
     img.src = url;
     await img.decode();
-    return { full: resize(img, 1000, 0.8), thumb: resize(img, 200, 0.75) };
+    // scan : version plus nette, seulement pour l'analyse de l'étiquette (elle n'est pas gardée)
+    return { full: resize(img, 1000, 0.8), thumb: resize(img, 200, 0.75), scan: resize(img, 1568, 0.86) };
   } finally { URL.revokeObjectURL(url); }
 }
 
