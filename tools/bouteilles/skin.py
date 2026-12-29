@@ -1,12 +1,13 @@
 # Recadre chaque rendu sur la bouteille et prolonge ses bords, pour qu'aucun bout de décor n'apparaisse sur la 3D.
 import json,sys,os,numpy as np; from PIL import Image,ImageDraw,ImageFont
-src,dst=sys.argv[1:3]; SH=json.load(open('shapes.json'))
+src,dst=sys.argv[1:3]; VIDE=bool(os.environ.get('VIDE')); SH=json.load(open('vides.json' if VIDE else 'shapes.json'))
 for f in sorted(os.listdir(src)):
-    k=f[:-4]; a=np.asarray(Image.open(f'{src}/{f}').convert('RGB')); h,w,_=a.shape; s=SH[k.split('-')[1]]; g=np.array(s['glass'][5:]); fo=np.array(s['foil']); o=a.copy(); top=3.02
+    k=f[:-4]; a=np.asarray(Image.open(f'{src}/{f}').convert('RGB')); h,w,_=a.shape; s=SH[k.split('-')[1]]; g=np.array(s['glass'][5:]); fo=np.array(s['foil']); o=a.copy(); top=2.945 if VIDE else 3.02
     for y in range(h):
-        z=min(top-.012,max(.03,(h-y-.5)/h*3.2)); r=float(np.interp(z,g[:,1],g[:,0])) if z<fo[0,1] else float(np.interp(z,fo[:,1],fo[:,0]))
+        z=min(top-.012,max(.03,(h-y-.5)/h*3.2)); r=float(np.interp(z,g[:,1],g[:,0])) if z<fo[0,1] or z>fo[-1,1] else float(np.interp(z,fo[:,1],fo[:,0]))
         row=a[min(h-1,int(round(h-z/3.2*h-.5)))]; e=max(2,r/.8*w-1.6); x=np.arange(w); o[y]=row[np.clip(x,int(np.ceil(w/2-e)),int(np.floor(w/2+e))-1)]
-    Image.fromarray(o).save(f'{dst}/{k}.webp',quality=86,method=6)
+    Image.fromarray(o).save(f'{dst}/{"e-" if VIDE else ""}{k}.webp',quality=86,method=6)
+    if VIDE: continue
 
     # vignette de la liste : la même bouteille détourée, avec une étiquette
     e={'bordeaux':(.47,1.49),'bourgogne':(.24,1.24),'flute':(.25,1.27),'champenoise':(.22,1.18)}[k.split('-')[1]]; dark='champ' in k; R0=.344 if 'flute' in k else .379

@@ -48,7 +48,7 @@ async function play() {
     v.src = URL.createObjectURL(await (await fetch('img/intro.mp4')).blob());
     await v.play();
     if (leaving) return;
-    clearTimeout(timer); timer = setTimeout(wave, 9000);
+    clearTimeout(timer); timer = setTimeout(wave, 13000);
     root.classList.add('on');
     v.addEventListener('timeupdate', () => { if (v.duration - v.currentTime < 0.75) wave(); });
     v.addEventListener('ended', wave);

@@ -44,9 +44,20 @@ export function parseYear(v) {
   return n !== null && Number.isInteger(n) && n >= 1800 && n <= 2200 ? n : null;
 }
 const count = (v) => Math.min(9999, Math.max(0, Math.floor(Number(v)) || 0));
-const day = (v) => (/^\d{4}-\d\d-\d\d$/.test(v) ? v : '');
+// Une réservation peut viser un jour, un mois ou seulement une année : « 2035-12-25 », « 2035-12 » ou « 2035 ».
+const day = (v) => (/^\d{4}(-\d\d(-\d\d)?)?$/.test(v) ? v : '');
+export const lastDay = (d) => (d.length === 4 ? `${d}-12-31` : d.length === 7 ? `${d}-31` : d);
+// Les trois cases jour, mois, année. '' : rien d'écrit ; null : date impossible. partial : le jour et le mois sont facultatifs.
+export function readDate(d, m, y, partial = false) {
+  [d, m, y] = [d, m, y].map((v) => String(v ?? '').trim()); if (!d && !m && !y) return '';
+  if (![d, m, y].every((v) => /^\d*$/.test(v)) || !y || (!partial && !(d && m)) || (d && !m)) return null;
+  const Y = y.length <= 2 ? 2000 + +y : +y, M = +m, D = +d, p2 = (n) => String(n).padStart(2, '0'); if (Y < 1900 || Y > 2150) return null;
+  if (!m) return String(Y); if (M < 1 || M > 12) return null; if (!d) return `${Y}-${p2(M)}`;
+  return D >= 1 && D <= new Date(Y, M, 0).getDate() ? `${Y}-${p2(M)}-${p2(D)}` : null;
+}
+export const OCCASIONS = { anniversaire: 'Anniversaire', naissance: 'Naissance', majorite: '18 ans', mariage: 'Mariage', noel: 'Noël', fete: 'Fête', repas: 'Grand repas', cadeau: 'Cadeau', garde: 'Longue garde', autre: 'Autre' };
 // Bouteilles mises de côté : { pour quoi, combien, quel jour (facultatif) }, la plus proche d'abord.
-const cleanHolds = (raw) => (Array.isArray(raw) ? raw : []).map((h) => ({ id: validId(h?.id) ? h.id : newId(), label: text(h?.label, 80) || 'Réservée', qty: count(h?.qty), date: day(h?.date) }))
+const cleanHolds = (raw) => (Array.isArray(raw) ? raw : []).map((h) => ({ id: validId(h?.id) ? h.id : newId(), type: Object.hasOwn(OCCASIONS, h?.type) ? h.type : '', label: text(h?.label, 80) || OCCASIONS[h?.type] || 'Réservée', qty: count(h?.qty), date: day(h?.date) }))
   .filter((h) => h.qty).sort((a, b) => (a.date || '9').localeCompare(b.date || '9')).slice(0, 30);
 const placeKey = (p) => fold(p.rack) + '\u0000' + fold(p.shelf);
 
@@ -119,7 +130,8 @@ export function cleanState(raw) {
     color: Object.hasOwn(COLORS, h.color) ? h.color : 'autre', type: h.type === 'in' ? 'in' : 'out',
     reason: Object.hasOwn(REASONS, h.reason) ? h.reason : '', qty: count(h.qty) || 1,
     date: /^\d{4}-\d\d-\d\d$/.test(h.date) ? h.date : today(), rating: Math.min(5, count(h.rating)),
-    note: text(h.note, 2000), tags: [...new Set(Array.isArray(h.tags) ? h.tags : [])].filter((t) => typeof t === 'string' && /^[a-z]{1,20}$/.test(t)).slice(0, 12), hold: text(h.hold, 80), holdDate: day(h.holdDate), rack: text(h.rack, 40), shelf: cleanShelf(h.shelf), at: Number(h.at) || 0,
+    note: text(h.note, 2000), tags: [...new Set(Array.isArray(h.tags) ? h.tags : [])].filter((t) => typeof t === 'string' && /^[a-z]{1,20}$/.test(t)).slice(0, 12),
+    aromas: [...new Set(Array.isArray(h.aromas) ? h.aromas : [])].filter((t) => typeof t === 'string' && /^[a-z]{1,20}$/.test(t)).slice(0, 12), moment: text(h.moment, 200), photo: Number(h.photo) || 0, hold: text(h.hold, 80), holdDate: day(h.holdDate), holdType: Object.hasOwn(OCCASIONS, h.holdType) ? h.holdType : '', rack: text(h.rack, 40), shelf: cleanShelf(h.shelf), at: Number(h.at) || 0,
     paid: parseNumber(h.paid), value: parseNumber(h.value),
   }));
   const meals = (Array.isArray(raw.meals) ? raw.meals : []).filter((m) => m && typeof m === 'object' && text(m.meal, 300)).slice(-20).map((m) => ({
@@ -160,9 +172,9 @@ export const held = (w) => Math.min(qty(w), promised(w));
 export const free = (w) => qty(w) - held(w);
 export function addHold(w, hold) { const n = Math.min(free(w), count(hold.qty)); if (!n) return null; const h = cleanHolds([{ ...hold, id: '', qty: n }])[0]; w.holds = cleanHolds([...w.holds, h]); return h; }
 // Change l'occasion, la date ou le nombre d'une réservation existante.
-export function editHold(w, id, { label, date, qty: n }) {
+export function editHold(w, id, { label, date, type, qty: n }) {
   const h = w.holds.find((x) => x.id === id); if (!h) return null;
-  const c = cleanHolds([{ id, label, date, qty: Math.max(1, Math.min(h.qty + free(w), count(n))) }])[0]; w.holds = cleanHolds(w.holds.map((x) => (x.id === id ? c : x))); return c;
+  const c = cleanHolds([{ id, label, date, type, qty: Math.max(1, Math.min(h.qty + free(w), count(n))) }])[0]; w.holds = cleanHolds(w.holds.map((x) => (x.id === id ? c : x))); return c;
 }
 export const allHolds = (state) => state.wines.flatMap((w) => w.holds.map((h) => ({ w, h }))).sort((a, b) => (a.h.date || '9').localeCompare(b.h.date || '9'));
 
@@ -229,7 +241,7 @@ export function search(wines, { q = '', color = '', region = '', rack = '', stoc
     if (rack && stock === 'in' && !qtyIn(w, rack)) return false;
     if (color && w.color !== color) return false;
     if (region && fold(w.region) !== fold(region)) return false;
-    const hay = fold([w.name, sizeName(w), ...w.holds.map((h) => h.label), w.producer, w.region, w.vintage, COLORS[w.color].label, w.notes, w.grapes, w.food, ...w.places.map(placeName)].join(' '));
+    const hay = fold([w.name, sizeName(w), ...w.holds.map((h) => `${h.label} ${OCCASIONS[h.type] || ''}`), w.producer, w.region, w.vintage, COLORS[w.color].label, w.notes, w.grapes, w.food, ...w.places.map(placeName)].join(' '));
     return words.every((x) => hay.includes(x));
   });
   const by = {
@@ -247,7 +259,7 @@ export function relabel(history, w) {
 }
 const entry = (w, type, n, place, extra) => ({
   id: newId(), wineId: w.id, label: fullName(w), color: w.color, type, reason: '', qty: n, date: today(),
-  rating: 0, note: '', tags: [], hold: '', holdDate: '', rack: place.rack, shelf: place.shelf, at: Date.now(), paid: w.price, value: worth(w), ...extra,
+  rating: 0, note: '', tags: [], aromas: [], moment: '', photo: 0, hold: '', holdDate: '', holdType: '', rack: place.rack, shelf: place.shelf, at: Date.now(), paid: w.price, value: worth(w), ...extra,
 });
 
 export function addBottles(state, wineId, place, n, extra = {}) {
@@ -265,7 +277,7 @@ export function takeBottles(state, wineId, placeIndex, n, extra = {}) {
   n = Math.min(p.qty, count(n));
   if (!n) return null;
   const { holdId, ...more } = extra, h = w.holds.find((x) => x.id === holdId);
-  if (h) { n = Math.min(n, h.qty); more.hold = h.label; more.holdDate = h.date; }
+  if (h) { n = Math.min(n, h.qty); more.hold = h.label; more.holdDate = h.date; more.holdType = h.type; }
   p.qty -= n; if (h) { h.qty -= n; w.holds = cleanHolds(w.holds); }
   w.places = cleanPlaces(w.places);
   const e = entry(w, 'out', n, p, { reason: 'bue', ...more });
@@ -281,7 +293,7 @@ export function undo(state, entryId) {
   if (!w) return true;
   if (e.type === 'out') {
     w.places = cleanPlaces([...w.places, e]);
-    if (e.hold) { const h = w.holds.find((x) => x.label === e.hold && x.date === e.holdDate); if (h) h.qty += e.qty; else w.holds = cleanHolds([...w.holds, { label: e.hold, date: e.holdDate, qty: e.qty }]); } // elle redevient réservée
+    if (e.hold) { const h = w.holds.find((x) => x.label === e.hold && x.date === e.holdDate); if (h) h.qty += e.qty; else w.holds = cleanHolds([...w.holds, { label: e.hold, date: e.holdDate, type: e.holdType, qty: e.qty }]); } // elle redevient réservée
   }
   else {
     const p = w.places.find((x) => placeKey(x) === placeKey(e));

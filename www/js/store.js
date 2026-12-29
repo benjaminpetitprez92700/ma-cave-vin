@@ -46,19 +46,38 @@ async function tx(mode, fn) {
   });
 }
 // Sous l'identifiant du vin : la photo principale, seule lue par les listes. Sous « id/s » : toutes ses photos, s'il y en a plusieurs.
-const ALL = (id) => `${id}/s`, slim = ({ full, thumb, cropped }) => (cropped ? { full, thumb, cropped } : { full, thumb }); // cropped : recadrage fait dans l'appli
+const ALL = (id) => `${id}/s`, slim = ({ full, thumb, cropped, side }) => ({ full, thumb, ...(cropped && { cropped }), ...(['recto', 'verso', 'non'].includes(side) && { side }) }); // cropped : recadrage fait dans l'appli
 export const MAX_SHOTS = 8;
 export const getPhoto = (id) => tx('readonly', (s) => s.get(id)).catch(() => null);
 export async function getShots(id) {
   const all = await tx('readonly', (s) => s.get(ALL(id))).catch(() => null); if (all?.shots?.length) return all;
   const one = await getPhoto(id); return { shots: one ? [one] : [], fav: 0 };
 }
-function put(s, id, shots, fav) {
+// Les étiquettes collées sur la bouteille en 3D, recto et verso : celles que tu as choisies, sinon ton dernier recadrage pour le recto. Une petite copie est gardée sous « id/e ».
+const TAG = (id) => `${id}/e`;
+export const pickLabel = (shots, side = 'recto') => shots.findLast((s) => s.side === side) || (side === 'recto' && shots.findLast((s) => s.cropped && !s.side)) || null;
+async function tagOf(shots) {
+  const out = {};
+  for (const side of ['recto', 'verso']) { const s = pickLabel(shots, side); if (!s) continue; try { const i = await open(s.full), k = i.naturalWidth / i.naturalHeight; if (s.side || (k > 0.5 && k < 2.4)) out[side] = resize(i, 420, 0.82); } catch { /* photo illisible */ } } // une photo de la bouteille entière n'est pas une étiquette
+  return out;
+}
+export async function getLabel(id) {
+  let t = await tx('readonly', (s) => s.get(TAG(id))).catch(() => null);
+  if (!t) { t = await tagOf((await getShots(id)).shots); await tx('readwrite', (s) => s.put(t, TAG(id))).catch(() => {}); }
+  return t;
+}
+export const getLabelFull = async (id, side) => pickLabel((await getShots(id)).shots, side)?.full || null;
+// La photo du moment, pour le mur des souvenirs : une par bouteille bue.
+const MOMENT = (id) => `h/${id}`;
+export const getMoment = (id) => getPhoto(MOMENT(id));
+export const setMoment = (id, p) => tx('readwrite', (s) => (p ? s.put(slim(p), MOMENT(id)) : s.delete(MOMENT(id))));
+function put(s, id, shots, fav, tag) {
+  if (tag) s.put(tag, TAG(id)); else s.delete(TAG(id));
   if (!shots.length) { s.delete(id); return s.delete(ALL(id)); }
   s.put(slim(shots[fav] || shots[0]), id);
   return shots.length > 1 ? s.put({ shots: shots.map(slim), fav: shots[fav] ? fav : 0 }, ALL(id)) : s.delete(ALL(id));
 }
-export const setShots = (id, shots, fav = 0) => tx('readwrite', (s) => put(s, id, shots, fav));
+export async function setShots(id, shots, fav = 0) { const tag = shots.length ? await tagOf(shots) : null; return tx('readwrite', (s) => put(s, id, shots, fav, tag)); }
 export const deletePhoto = (id) => setShots(id, []).catch(() => {});
 
 export async function open(src) { const img = new Image(); img.src = src; await img.decode(); return img; }
@@ -103,6 +122,7 @@ const isJpeg = (s) => typeof s === 'string' && /^data:image\/jpeg;base64,[A-Za-z
 export async function exportText() {
   const photos = {};
   for (const w of state.wines) if (w.photo) { const p = await getPhoto(w.id), all = await getShots(w.id); if (p) photos[w.id] = all.shots.length > 1 ? { ...p, ...all } : p; }
+  for (const h of state.history) if (h.photo) { const p = await getMoment(h.id); if (p) photos[MOMENT(h.id)] = p; }
   return JSON.stringify({ app: 'ma-cave-vin', date: new Date().toISOString(), ...state, photos });
 }
 // Ouvre une sauvegarde sans rien changer ; applyBackup la met en place.
@@ -123,6 +143,7 @@ export async function applyBackup(b) {
       if (many) put(s, w.id, all, Number.isInteger(p.fav) ? p.fav : 0); else if (ok(p)) put(s, w.id, [p], 0);
       else w.photo = 0;
     }
+    for (const h of b.state.history) if (h.photo) { const p = Object.hasOwn(b.photos, MOMENT(h.id)) ? b.photos[MOMENT(h.id)] : null; if (p && isJpeg(p.full) && isJpeg(p.thumb)) s.put(slim(p), MOMENT(h.id)); else h.photo = 0; }
   });
   return replaceState(b.state);
 }

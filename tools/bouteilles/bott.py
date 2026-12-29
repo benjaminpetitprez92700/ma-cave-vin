@@ -2,8 +2,9 @@
 import bpy,sys,os,math,time,json
 import numpy as np
 from mathutils import Vector
+VIDE=bool(os.environ.get('VIDE')) # bouteilles bues : ni vin, ni bouchon, capsule coupée
 out,res,spp=sys.argv[1],int(sys.argv[2]),int(sys.argv[3]); want=sys.argv[4:]; os.makedirs(out,exist_ok=True)
-SH=json.load(open('shapes.json'))  # profils extérieurs (rayon, hauteur), 1 = 10 cm
+SH=json.load(open('vides.json' if VIDE else 'shapes.json'))  # profils extérieurs (rayon, hauteur), 1 = 10 cm
 KINDS={ # forme, teinte du verre (transmise sur 1 cm), vin (couleur, densité), capsule, métal
  'rouge-bordeaux':('bordeaux',(.10,.34,.10),((.70,.014,.035),10),(.20,.010,.030),.6),
  'rouge-bourgogne':('bourgogne',(.17,.30,.06),((.66,.015,.03),10),(.16,.012,.02),.6),
@@ -53,6 +54,7 @@ for k,(sh,tint,(wc,wd),fo,me) in KINDS.items():
     g=mat('verre',.0,1.5,vol=(tint,9),bump=.0016); full=2.52
     ob=lathe('b',ext+[(inn[-1][0],ext[-1][1])]+inn[::-1]+bottom[::-1],g)
     lv=[(a+.004,b) for a,b in inn if b<full]; w=mat('vin',0,1.345,vol=(wc,wd)); wi=lathe('v',[(0,.296),(.12,.266),(.22,.166),(.29,.086),(.329,.096),(.346,.17)]+lv+[(0,lv[-1][1])],w)
+    if VIDE: wi.hide_render=True
     champ=sh=='champenoise'; f=mat('capsule',.30 if champ else .36,1.5,0,fo,me); nt=f.node_tree; bs=next(n for n in nt.nodes if n.type=='BSDF_PRINCIPLED')
     tc=nt.nodes.new('ShaderNodeTexCoord'); prev=None
     # plis : fins et verticaux sur l'étain, froissés sur le papier du champagne ; puis un grain satiné
@@ -65,10 +67,12 @@ for k,(sh,tint,(wc,wd),fo,me) in KINDS.items():
     r2=nt.nodes.new('ShaderNodeTexNoise'); r2.inputs['Scale'].default_value=60; mr=nt.nodes.new('ShaderNodeMapRange'); mr.inputs['To Min'].default_value=.24; mr.inputs['To Max'].default_value=.46; nt.links.new(tc.outputs['Object'],r2.inputs['Vector']); nt.links.new(r2.outputs[0],mr.inputs[0]); nt.links.new(mr.outputs[0],bs.inputs['Roughness'])
     ca=lathe('c',[tuple(p) for p in P['foil']],f,256); F=np.array(P['foil']); ra=lambda z:float(np.interp(z,F[:,1],F[:,0])); extra=[]
     gold=mat('filet',.22,1.5,0,(.86,.60,.24) if k!='bulles-champenoise' else (.30,.02,.05),1. if not champ else .5)
-    for z0,z1,e in ([(2.10,2.36,.004)] if champ else [(2.345,2.362,.0022),(2.375,2.381,.0022),(2.845,2.853,.0022)]): extra.append(lathe('f',[(ra(z0)+.0002,z0-.001)]+[(ra(z)+e,z) for z in np.linspace(z0,z1,8)]+[(ra(z1)+.0002,z1+.001)],gold))
+    for z0,z1,e in ([(2.10,2.36,.004)] if champ else [(2.345,2.362,.0022),(2.375,2.381,.0022),(2.845,2.853,.0022)]):
+        if VIDE and z1>F[-1][1]-.01: continue
+        extra.append(lathe('f',[(ra(z0)+.0002,z0-.001)]+[(ra(z)+e,z) for z in np.linspace(z0,z1,8)]+[(ra(z1)+.0002,z1+.001)],gold))
     if champ: # collerette : liserés dorés
         g2=mat('or',.2,1.5,0,(.9,.64,.26),1.)
         for z in (2.115,2.335): extra.append(lathe('f',[(ra(z)+.005,z-.005),(ra(z)+.0065,z),(ra(z+.006)+.005,z+.006)],g2))
-    else: extra.append(lathe('f',[(.1712,2.927),(.1722,2.930),(.1712,2.933)],mat('coupe',.5,1.5,0,tuple(.35*c for c in fo),me))) # ligne de découpe
+    elif not VIDE: extra.append(lathe('f',[(.1712,2.927),(.1722,2.930),(.1712,2.933)],mat('coupe',.5,1.5,0,tuple(.35*c for c in fo),me))) # ligne de découpe
     S.render.filepath=os.path.abspath(f'{out}/{k}.png'); bpy.ops.render.render(write_still=True); print('IMG',k,round(time.time()-t0,1),flush=True)
     for o in (ob,wi,ca,*extra): bpy.data.objects.remove(o)

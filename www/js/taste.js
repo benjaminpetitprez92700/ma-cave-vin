@@ -1,5 +1,6 @@
 // Tes goûts : calculés avec tes notes, tes avis rapides et tes commentaires. Rien n'est demandé à l'IA ici.
 import { COLORS, fold, fullName } from './logic.js';
+import { count } from './aroma.js';
 
 export const LIKES = { fruite: 'Fruité', puissant: 'Puissant', leger: 'Léger', rond: 'Rond', vif: 'Frais et vif', boise: 'Boisé', epice: 'Épicé', mineral: 'Minéral', doux: 'Doux' };
 export const DISLIKES = { tannique: 'Trop tannique', acide: 'Trop acide', tropboise: 'Trop boisé', lourd: 'Trop lourd', sucre: 'Trop sucré', plat: 'Trop plat', passe: 'Passé' };
@@ -7,7 +8,7 @@ export const TAGS = { ...LIKES, ...DISLIKES };
 
 const grapes = (w) => fold(w?.grapes).split(/[,;/]| et /).map((g) => g.replace(/[^a-z' -]/g, '').trim()).filter((g) => g.length > 2);
 // Les bouteilles bues qui disent quelque chose de tes goûts, les plus récentes d'abord.
-export const tasted = (state) => state.history.filter((h) => h.type === 'out' && h.reason === 'bue' && (h.rating || h.note || h.tags.length))
+export const tasted = (state) => state.history.filter((h) => h.type === 'out' && h.reason === 'bue' && (h.rating || h.note || h.tags.length || h.aromas?.length))
   .sort((a, b) => b.date.localeCompare(a.date) || b.at - a.at).map((h) => ({ ...h, wine: state.wines.find((w) => w.id === h.wineId) }));
 
 const mean = (list) => list.reduce((n, h) => n + h.rating, 0) / list.length;
@@ -23,7 +24,7 @@ export function profile(state) {
     count: all.length, rated: rated.length, average: rated.length ? mean(rated) : 0, all,
     colors: ranking(rated, (h) => [h.color]).map((x) => ({ ...x, color: x.name, name: COLORS[x.name].label })),
     regions: ranking(rated, (h) => (h.wine?.region ? [h.wine.region] : [])), grapes: ranking(rated, (h) => grapes(h.wine).map(cap)),
-    likes: tally(LIKES), dislikes: tally(DISLIKES),
+    likes: tally(LIKES), dislikes: tally(DISLIKES), aromas: count(all), loved: count(all.filter((h) => h.rating >= 4)),
   };
 }
 
@@ -54,6 +55,7 @@ export function summary(state) {
   if (p.rated) out.push(`Mes notes moyennes par couleur : ${nice(p.colors)}`);
   if (p.regions.length) out.push(`Par région, de la mieux notée à la moins bien notée : ${nice(p.regions)}${p.regions.length > 5 ? ` ; en dernier ${nice(p.regions.slice(-2))}` : ''}`);
   if (p.likes.length) out.push(`J'aime souvent : ${p.likes.map((x) => x.name.toLowerCase()).join(', ')}`);
+  if (p.loved.length) out.push(`Arômes que je sens dans les vins que j'aime : ${p.loved.slice(0, 10).map((x) => x.name.toLowerCase()).join(', ')}`);
   if (p.dislikes.length) out.push(`Reproches que je fais : ${p.dislikes.map((x) => x.name.toLowerCase()).join(', ')}`);
   const last = p.all.slice(0, 12).map((h) => `- ${h.wine ? fullName(h.wine) : h.label}${h.rating ? `, ${h.rating}/5` : ''}${h.tags.length ? `, ${h.tags.map((t) => TAGS[t].toLowerCase()).join(', ')}` : ''}${h.note ? ` : ${h.note.slice(0, 160).replace(/\s+/g, ' ')}` : ''}`);
   if (last.length) out.push(`Mes dernières dégustations :\n${last.join('\n')}`);

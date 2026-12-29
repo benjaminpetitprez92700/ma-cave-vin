@@ -6,6 +6,8 @@ import * as D from './dash.js';
 import * as G from './taste.js';
 import * as B from './blind.js';
 import { calendar } from './calendar.js';
+import * as V from './vintage.js';
+import * as R from './aroma.js';
 import { wineMap, DISCOVER } from './geo.js';
 import { chart, countUp } from './charts.js';
 
@@ -42,7 +44,12 @@ let rowsAt = 0, rows = [];
 const fit = (w) => { if (rowsAt !== S.state.history.length + '|' + fitSeq) { rows = G.tasted(S.state).filter((h) => h.rating); rowsAt = S.state.history.length + '|' + fitSeq; } return G.match(S.state, w, rows); };
 let fitSeq = 0;
 const fitTag = (w) => { const n = fit(w); return n === null ? '' : `<span class="badge fit">${n} % pour toi</span>`; };
-const holdWhen = (h) => { if (!h.date) return 'sans date'; const n = Math.round((new Date(h.date + 'T12:00') - new Date(L.today() + 'T12:00')) / 864e5); return `${dateFr(h.date)}${n < 0 ? ', date passée' : n === 0 ? ", c'est aujourd'hui" : n === 1 ? ', demain' : n < 60 ? `, dans ${n} jours` : ''}`; };
+const holdDay = (d) => (d.length === 4 ? `en ${d}` : d.length === 7 ? new Date(`${d}-15T12:00`).toLocaleDateString('fr-FR', { month: 'long', year: 'numeric' }) : dateFr(d));
+const holdWhen = (h) => {
+  if (!h.date) return 'sans date'; const y = +h.date.slice(0, 4) - new Date().getFullYear(), far = y > 1 ? `, dans ${y} ans` : y === 1 ? ", l'année prochaine" : '';
+  if (L.lastDay(h.date) < L.today()) return `${holdDay(h.date)}, date passée`; if (h.date.length < 10) return `${holdDay(h.date)}${far || (h.date.length === 4 ? ', cette année' : '')}`;
+  const n = Math.round((new Date(h.date + 'T12:00') - new Date(L.today() + 'T12:00')) / 864e5); return `${dateFr(h.date)}${n === 0 ? ", c'est aujourd'hui" : n === 1 ? ', demain' : n < 60 ? `, dans ${n} jours` : far}`;
+};
 
 function windowText(w) {
   const d = L.drinkWindow(w);
@@ -171,14 +178,31 @@ async function commit() {
 
 const stepper = (name, value, max = 999, min = 1) => `<span class="stepper"><button type="button" data-step="-1" aria-label="Moins">−</button>
   <input name="${name}" type="number" inputmode="numeric" min="${min}" max="${max}" value="${value}" required aria-label="Nombre de bouteilles"><button type="button" data-step="1" aria-label="Plus">+</button></span>`;
-// Une date passée : « Aujourd'hui » par défaut, le calendrier s'ouvre en touchant le champ.
-const dayName = (d) => { const t = new Date(), y = new Date(t); y.setDate(t.getDate() - 1); return d === L.today() ? "Aujourd'hui" : d === L.today(y) ? 'Hier' : new Date(d + 'T12:00').toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }); };
-const dateField = () => `<div class="field date-field"><span>Date</span><input type="hidden" name="date" value="${L.today()}"><button type="button" class="date-btn" aria-expanded="false">${CAL}<b>${dayName(L.today())}</b></button><div hidden></div></div>`;
-document.addEventListener('click', (e) => {
-  const b = e.target.closest('.date-btn'); if (!b) return;
-  const f = b.parentElement, i = $('input', f), box = f.lastElementChild, open = box.hidden; box.hidden = !open; b.setAttribute('aria-expanded', open);
-  if (open) calendar(box, { value: i.value, max: L.today(), onPick: (d) => { i.value = d; $('b', b).textContent = dayName(d); box.hidden = true; b.setAttribute('aria-expanded', false); b.focus(); } });
-});
+// Une date s'écrit directement : jour, mois, année, le curseur avance tout seul. Le calendrier reste à portée de main.
+// quick : raccourcis [date, texte] ; partial : l'année seule suffit.
+const dateBox = (label, value = '', { quick = [], partial = false } = {}) => { const [y = '', m = '', d = ''] = value.split('-');
+  return `<div class="field dmy" data-dmy${partial ? ' data-partial' : ''}><span>${label}</span><input type="hidden" name="date" value="${value}"><div class="dmy-row">${[['Jour', 'JJ', 2, d], ['Mois', 'MM', 2, m], ['Année', 'AAAA', 4, y]].map(([t, p, n, v]) => `<label><small>${t}</small><input data-p="${p}" inputmode="numeric" autocomplete="off" maxlength="${n}" placeholder="${p}" value="${v}"></label>`).join('')}<button type="button" class="icon-btn" data-opencal aria-expanded="false" aria-label="Choisir dans le calendrier">${CAL}</button></div>${quick.length ? `<div class="chips">${quick.map(([v, t]) => `<button type="button" data-quick="${v}" aria-pressed="${v === value}">${esc(t)}</button>`).join('')}</div>` : ''}<div data-cal hidden></div><p class="hint" data-when aria-live="polite"></p></div>`; };
+const dateField = () => { const t = new Date(), y = new Date(t); y.setDate(t.getDate() - 1); return dateBox('Date', L.today(), { quick: [[L.today(), "Aujourd'hui"], [L.today(y), 'Hier']] }); };
+// say(date) : la phrase sous la date. check() renvoie faux, et montre la case, quand la date est impossible.
+function wireDate(f, { max = '', min = '', marks, say = () => '' } = {}) {
+  const box = $('[data-dmy]', f), hid = $('[name=date]', box), ins = $$('[data-p]', box), partial = 'partial' in box.dataset, note = $('[data-when]', box), cal = $('[data-cal]', box); let bad = '';
+  const read = () => {
+    const v = L.readDate(...ins.map((i) => i.value), partial); bad = v === null ? (partial ? 'Écris au moins une année valable, par exemple 2035.' : "Cette date n'existe pas. Vérifie le jour, le mois et l'année.") : v && max && v > max ? 'Cette date est dans le futur.' : v && min && L.lastDay(v) < min ? 'Cette date est déjà passée.' : !v && !partial ? 'Écris la date.' : '';
+    hid.value = bad ? '' : v; $$('[data-quick]', box).forEach((b) => b.setAttribute('aria-pressed', !bad && b.dataset.quick === v)); note.textContent = ins[2].value.length === 4 || !bad ? bad || say(v) : say('') ; box.classList.toggle('wrong', !!bad && ins[2].value.length === 4);
+  };
+  const set = (v) => { const [y = '', m = '', d = ''] = v.split('-'); ins[0].value = d; ins[1].value = m; ins[2].value = y; read(); };
+  ins.forEach((i, k) => {
+    i.oninput = () => { i.value = i.value.replace(/\D/g, ''); if (i.value.length === i.maxLength && k < 2) { ins[k + 1].focus(); ins[k + 1].select(); } read(); };
+    i.onfocus = () => i.select(); i.onkeydown = (e) => { if (e.key === 'Backspace' && !i.value && k) { e.preventDefault(); ins[k - 1].focus(); } else if (e.key === '/' || e.key === '.') { e.preventDefault(); ins[k + 1]?.focus(); } };
+    i.onblur = () => { if (i.value.length === 1 && k < 2 && i.value !== '0') i.value = `0${i.value}`; if (k === 2 && i.value.length === 2) { i.value = `20${i.value}`; read(); } };
+  });
+  box.addEventListener('click', (e) => {
+    const b = e.target.closest('button'); if (!b) return;
+    if (b.dataset.quick !== undefined) set(b.dataset.quick);
+    else if ('opencal' in b.dataset) { cal.hidden = !cal.hidden; b.setAttribute('aria-expanded', !cal.hidden); if (!cal.hidden) calendar(cal, { value: hid.value.length === 10 ? hid.value : '', max, min, marks, onPick: (v) => { set(v); cal.hidden = true; b.setAttribute('aria-expanded', false); b.focus(); } }); }
+  });
+  read(); return { set, get value() { return hid.value; }, parts: () => ins.map((i) => i.value), check() { if (!bad) return true; note.textContent = bad; box.classList.add('wrong'); ins[bad.startsWith('Écris au') ? 2 : 0].focus(); return false; } };
+}
 document.addEventListener('click', (e) => {
   const b = e.target.closest('[data-step]');
   if (!b) return;
@@ -229,7 +253,7 @@ const PAGES = {
     if (!inStock.length) return `<div class="empty"><h2>Rien à déboucher pour l'instant</h2><p>Dès que ta cave se remplit, les vins à ouvrir en priorité s'affichent ici.</p></div>`;
     const end = (w) => L.drinkWindow(w)?.to || 9999, start = (w) => L.drinkWindow(w)?.from || 9999;
     const hint = { depasse: 'Goûte-les sans attendre.', vite: "À ouvrir cette année ou l'année prochaine.", pret: 'Rien ne presse, mais ils sont à point.', garder: 'Encore un peu de patience.', inconnu: 'Ajoute un millésime ou une période pour les suivre.' };
-    return `<button class="open3d lucky" data-surprise><span><strong>Surprends-moi</strong>Une bouteille prête à boire, tirée au sort.</span>${svg('M9 5l7 7-7 7')}</button><div class="duo"><button class="btn" data-resto>${svg('M6 3v7a2 2 0 0 0 4 0V3M8 12v9M17 3c-2 0-3 3-3 6s1 4 3 4zm0 10v8')}Carte du restaurant</button><button class="btn" data-tastes>${svg('M12 20S4 15 4 9a4 4 0 0 1 8-1 4 4 0 0 1 8 1c0 6-8 11-8 11z')}Mes goûts</button><button class="btn" data-calendar>${CAL}Calendrier</button><button class="btn" data-blind>${svg('M3 12s3-5 9-5 9 5 9 5-3 5-9 5-9-5-9-5zM4 4l16 16')}À l’aveugle</button></div><form class="meal" id="meal"><label for="mealText">Qu'est-ce que tu manges ?</label>
+    return `<button class="open3d lucky" data-surprise><span><strong>Surprends-moi</strong>Une bouteille prête à boire, tirée au sort.</span>${svg('M9 5l7 7-7 7')}</button><div class="duo"><button class="btn" data-resto>${svg('M6 3v7a2 2 0 0 0 4 0V3M8 12v9M17 3c-2 0-3 3-3 6s1 4 3 4zm0 10v8')}Carte du restaurant</button><button class="btn" data-tastes>${svg('M12 20S4 15 4 9a4 4 0 0 1 8-1 4 4 0 0 1 8 1c0 6-8 11-8 11z')}Mes goûts</button><button class="btn" data-holds>${CAL}Réservées</button><button class="btn" data-blind>${svg('M3 12s3-5 9-5 9 5 9 5-3 5-9 5-9-5-9-5zM4 4l16 16')}À l’aveugle</button><button class="btn wide" data-wall="">${WALL}Mur des souvenirs</button></div><form class="meal" id="meal"><label for="mealText">Qu'est-ce que tu manges ?</label>
       <div><input id="mealText" name="meal" required maxlength="300" autocomplete="off" enterkeyhint="search" placeholder="Ex. raclette, sushis, poulet rôti…"><button class="btn main">Choisir</button></div>${S.state.meals.length ? `<div class="chips">${S.state.meals.slice(-4).reverse().map((m) => `<button type="button" data-meal="${esc(m.meal)}">${esc(m.meal)}</button>`).join('')}</div>` : ''}</form>${holdList()}` + Object.keys(L.STATUS).map((s) => {
       const ws = inStock.filter((w) => L.status(w) === s).sort((a, b) => (s === 'garder' ? start(a) - start(b) : end(a) - end(b)));
       return ws.length ? `<section class="group"><h2><span class="dot ${s}"></span>${L.STATUS[s]}<small>${bottles(ws.reduce((n, w) => n + L.qty(w), 0))}</small></h2><p class="hint">${hint[s]}</p>
@@ -279,14 +303,13 @@ const PAGES = {
 // Toutes les réservations, de la plus proche à la plus lointaine.
 const holdList = () => {
   const all = L.allHolds(S.state);
-  return all.length ? `<section class="group"><h2><span class="dot hold"></span>Réservées<small>${bottles(all.reduce((n, x) => n + x.h.qty, 0))}</small></h2><ul class="list">${all.slice(0, 5).map((x) => holdRow(x)).join('')}</ul>${all.length > 5 ? `<button class="btn wide" data-calendar>Voir les ${all.length} réservations</button>` : ''}</section>` : '';
+  return all.length ? `<section class="group"><h2><span class="dot hold"></span>Réservées<small>${bottles(all.reduce((n, x) => n + x.h.qty, 0))}</small></h2><ul class="list">${all.slice(0, 5).map((x) => holdRow(x)).join('')}</ul>${all.length > 5 ? `<button class="btn wide" data-holds>Voir les ${all.length} réservations</button>` : ''}</section>` : '';
 };
-// Le même suivi dans le dashboard : combien, pour quelle valeur, et quand.
+// Dans le dashboard : la simple liste des bouteilles de côté, avec leur date et leur occasion.
 const holdPanel = () => {
-  const all = L.allHolds(S.state), n = all.reduce((t, x) => t + x.h.qty, 0), money = all.reduce((t, x) => t + x.h.qty * (L.current(x.w) ?? x.w.price ?? 0), 0), next = all.find((x) => x.h.date >= L.today());
-  return `<section class="panel wide holds-panel"><div class="panel-top"><h2>Bouteilles réservées</h2><button class="btn small" data-calendar>${all.length ? 'Calendrier' : 'Réserver'}</button></div>
-    ${all.length ? `<div class="tiles kpi three"><div class="tile"><span>De côté</span><strong>${n}</strong></div><div class="tile"><span>Valeur</span><strong>${money ? euros(Math.round(money)) : '–'}</strong></div><div class="tile"><span>Prochaine</span><strong>${next ? esc(new Date(next.h.date + 'T12:00').toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' })) : '–'}</strong></div></div>` : '<p class="hint">Mets une bouteille de côté pour un anniversaire ou une fête : elle apparaîtra ici.</p>'}
-    <div class="holds-split"><div id="holdCal"></div>${all.length ? `<ul class="list">${all.slice(0, 4).map((x) => holdRow(x)).join('')}</ul>` : ''}</div></section>`;
+  const all = L.allHolds(S.state), n = all.reduce((t, x) => t + x.h.qty, 0), max = 8;
+  return `<section class="panel wide holds-panel"><div class="panel-top"><h2>Bouteilles réservées${n ? `<small>${n}</small>` : ''}</h2><button class="btn small" data-holds>${all.length ? 'Gérer' : 'Réserver'}</button></div>
+    ${all.length ? `<ul class="hold-lines">${all.slice(0, max).map(({ w, h }) => `<li><button data-wine="${w.id}"><i class="dot hold"></i><span><b>${esc(L.fullName(w))}${h.qty > 1 ? ` × ${h.qty}` : ''}</b><small>${esc([L.OCCASIONS[h.type], h.label !== L.OCCASIONS[h.type] && h.label].filter(Boolean).join(' · '))}</small></span><time>${h.date ? `${esc(holdDay(h.date).replace(/^en /, ''))}<small>${esc(holdWhen(h).split(', ').slice(1).join(', '))}</small>` : 'Sans date'}</time></button></li>`).join('')}</ul>${all.length > max ? `<button class="btn wide" data-holds>Voir les ${all.length} réservations</button>` : ''}` : '<p class="hint">Mets une bouteille de côté pour un anniversaire, une naissance ou un mariage, même dans vingt ans.</p>'}</section>`;
 };
 const logRow = (h, inWine) => `<li><button data-log="${h.id}"><span class="log-n ${h.type}">${h.type === 'in' ? '+' : '−'}${h.qty}</span>
   <span><b>${esc(inWine ? (h.type === 'in' ? 'Entrée en cave' : L.REASONS[h.reason] || 'Sortie') : h.label)}</b><small>${dateFr(h.date)}${inWine || h.type === 'in' ? '' : ` · ${L.REASONS[h.reason] || 'Sortie'}`}</small>${stars(h.rating)}${h.note ? `<q>${esc(h.note)}</q>` : ''}</span></button></li>`;
@@ -311,7 +334,7 @@ function render() {
   m.innerHTML = PAGES[ui.tab]();
   if (ui.tab === 'cave') renderResults(); else fillPhotos(m);
   m.classList.toggle('dash', ui.tab === 'bilan');
-  if (ui.tab === 'bilan') { drawDash(); if ($('#holdCal')) calendar($('#holdCal'), { marks: holdMarks(), onPick: (d) => openCalendar(d) }); }
+  if (ui.tab === 'bilan') drawDash();
 }
 /* ---------- graphiques du dashboard ---------- */
 const IN = 'var(--in)', OUT = 'var(--out)';
@@ -380,7 +403,7 @@ function openWine(id) {
     const a = Math.min(win.from, y, w.vintage || 9999), b = Math.max(win.to, y) + 1, pct = (v) => (100 * (v - a)) / (b - a);
     line = `<div class="timeline"><i style="left:${pct(win.from)}%;width:${pct(win.to + 1) - pct(win.from)}%"></i><b style="left:${pct(y + 0.5)}%"></b></div><div class="scale"><span>${a}</span><span>${b - 1}</span></div>`;
   }
-  const hist = S.state.history.filter((h) => h.wineId === id).sort((a, b) => b.date.localeCompare(a.date) || b.at - a.at);
+  const hist = S.state.history.filter((h) => h.wineId === id).sort((a, b) => b.date.localeCompare(a.date) || b.at - a.at), smelt = R.count(S.state.history.filter((h) => h.wineId === id));
   const d = sheet(L.COLORS[w.color].label, `
     ${w.photo ? `<div class="hero" data-photo="${w.id}" data-full="1"></div><div class="thumbs" data-album></div>` : ''}
     <div class="wine-head">${w.photo ? '' : bottle(w)}<div><h3>${esc(L.fullName(w))}</h3><p>${esc([w.producer, w.region].filter(Boolean).join(' · '))}</p><p class="tags">${sizeTag(w)}${holdTag(w)}${fitTag(w)}</p></div></div>
@@ -389,11 +412,13 @@ function openWine(id) {
       ${n ? `<ul class="places">${w.places.map((p) => `<li><span>${esc(L.placeName(p))}</span><b>${p.qty}</b></li>`).join('')}</ul>` : '<p class="hint">Terminé. La fiche et tes notes restent ici.</p>'}${n ? `<button class="btn wide" data-find="${id}">L'allumer dans ma cave en 3D</button>` : ''}</section>
     ${n || w.holds.length ? `<section><h4>Réservations<small>${L.held(w) ? `${L.free(w) ? plural(L.free(w), 'libre') : 'aucune libre'}` : ''}</small></h4>${w.holds.length ? `<ul class="places holds">${w.holds.map((h) => `<li><span>${esc(h.label)}<small>${bottles(h.qty)}, ${holdWhen(h)}</small></span><span class="two-btn"><button class="btn small" data-rehold="${h.id}" data-of="${id}">Changer</button><button class="btn small" data-unhold="${h.id}" data-of="${id}">Libérer</button></span></li>`).join('')}</ul>${L.promised(w) > n ? `<p class="hint">Attention, il manque ${bottles(L.promised(w) - n)} pour tenir tes réservations.</p>` : ''}` : '<p class="hint">Mets une bouteille de côté pour une occasion : elle ne sera plus proposée.</p>'}${L.free(w) ? `<button class="btn wide" data-hold="${id}">Réserver une bouteille</button>` : ''}</section>` : ''}
     <section><h4>Prix d'une bouteille</h4><ul class="places"><li><span>Payé</span><b>${w.price !== null ? euros(w.price) : 'non renseigné'}</b></li><li><span>Fourchette estimée par l'IA</span><b>${range(w) || 'pas encore demandée'}</b></li>${L.current(w) !== null ? `<li><span>Valeur actuelle</span><b>${euros(Math.round(L.current(w)))}${w.price !== null && Math.round(L.current(w) - w.price) ? ` (${L.current(w) > w.price ? '+' : '−'}${euros(Math.abs(Math.round(L.current(w) - w.price)))})` : ''}</b></li>` : ''}</ul></section>
+    ${V.hasLife(w) ? `<button class="btn wide" data-life="${id}">${svg('M12 21V11M12 11c0-4 3-7 8-7 0 5-3 7-8 7zM12 14c0-3-2-5-7-5 0 4 2 5 7 5z')}La vie du millésime ${w.vintage}</button>` : ''}
     <section><h4>Dégustation${badge(w)}</h4>${win ? `<p>À boire ${windowText(w)}</p>${line}` : '<p class="hint">Ajoute un millésime ou une période pour savoir quand ouvrir ce vin.</p>'}</section>
     ${[['Description', w.description], ['Avec quoi le boire', w.food], ['Garde envisagée', w.aging], ['Service', w.serving], ['Cépages', w.grapes]]
       .map(([t, v]) => (v ? `<section><h4>${t}</h4><p class="pre">${esc(v)}</p></section>` : '')).join('')}
     <section class="ai"><p>${w.aiAt ? `Analysé par l'IA le ${dayFr(w.aiAt)}. Tout est enregistré dans la fiche.` : "L'IA n'a pas encore complété cette fiche."}</p><div class="actions"><button class="btn small" data-reask="${id}">${w.aiAt ? "Redemander à l'IA" : "Remplir avec l'IA"}</button></div></section>
     ${w.notes ? `<section><h4>Notes</h4><p class="pre">${esc(w.notes)}</p></section>` : ''}
+    ${smelt.length ? `<section><h4>Ce que tu y as senti</h4><p class="tags">${aromaTags(smelt.map((x) => x.id))}</p></section>` : ''}
     ${hist.length ? `<section><h4>Journal</h4><ul class="log">${hist.map((h) => logRow(h, true)).join('')}</ul></section>` : ''}
     <div class="actions foot"><button class="btn" data-edit="${id}">Modifier la fiche</button><button class="btn danger-txt" data-delete="${id}">Supprimer</button></div>`);
   if (w.photo) S.getShots(id).then(({ shots, fav }) => { // plusieurs photos : on les parcourt, et on peut changer celle qui sert d'affiche
@@ -410,72 +435,114 @@ const tagPicker = (on = []) => [["Ce que j'ai aimé", G.LIKES], ["Ce qui m'a gê
 const pickedTags = (f) => $$('[name=tag]:checked', f).map((x) => x.value);
 const starPicker = (n = 0) => `<fieldset class="rate"><legend>Ta note</legend>${[5, 4, 3, 2, 1].map((k) => `<input type="radio" name="rating" id="r${k}" value="${k}"${k === n ? ' checked' : ''}><label for="r${k}" aria-label="${k} sur 5">★</label>`).join('')}</fieldset>`;
 
-// Réserver, ou changer une réservation (edit : son identifiant). back : revenir au calendrier ensuite.
-function openHold(id, { date = '', label = '', edit = '', back = false } = {}) {
-  const w = wineById(id), h0 = w?.holds.find((h) => h.id === edit), max = L.free(w) + (h0?.qty || 0); if (!max) return;
-  if (h0) ({ date, label } = h0);
-  const ideas = [{ date: L.nextSaturday(), name: 'Samedi soir' }, ...L.nextFeasts(4)];
+// Tout ce qu'on dit d'une bouteille bue : étoiles, avis, arômes, et le souvenir du moment.
+const WALL = svg('M3 9h18M3 20h18M6 9V5l1-2 1 2v4M12 9V5l1-2 1 2v4M7 20v-5l1-2 1 2v5M15 20v-5l1-2 1 2v5');
+const aromaTags = (list) => list.filter((a) => R.AROMAS[a]).map((a) => `<span class="badge aroma-tag" style="--c:${R.colorOf(a)}">${esc(R.AROMAS[a])}</span>`).join('');
+const tasteForm = (h) => `${starPicker(h.rating)}<label class="field"><span>Ton avis (facultatif)</span><textarea name="note" rows="3" maxlength="2000" placeholder="Parfait avec le gigot…">${esc(h.note || '')}</textarea></label>${tagPicker(h.tags)}
+  <div class="field"><span>Ce que tu sens</span><p class="tags" data-aromas></p><button type="button" class="btn small" data-wheel>${svg('M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zm0 6a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM12 3v6M12 15v6M3 12h6M15 12h6')}Ouvrir la roue des arômes</button></div>
+  <div class="field souvenir"><span>Le souvenir (facultatif)</span><input name="moment" maxlength="200" autocomplete="off" aria-label="Avec qui, où, pour quoi" placeholder="Avec qui, où, pour quoi…" value="${esc(h.moment || '')}"><div data-momentpic></div><label class="btn small">${svg('M4 8h3l2-3h6l2 3h3v11H4zM12 10a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7z')}<b>Photo du moment</b><input type="file" accept="image/*" hidden></label></div>`;
+function wireTaste(f, w, h = {}) {
+  let aromas = [...(h.aromas || [])].filter((a) => R.AROMAS[a]), pic; const tags = $('[data-aromas]', f), box = $('[data-momentpic]', f);
+  const draw = () => { tags.innerHTML = aromaTags(aromas); }, show = (src) => { box.innerHTML = src ? `<figure><img src="${src}" alt="Photo du moment"><button type="button" class="btn small danger-txt" data-nopic>Retirer</button></figure>` : ''; };
+  draw(); if (h.photo) S.getMoment(h.id).then((p) => { if (p && pic === undefined) show(p.thumb); });
+  $('[data-wheel]', f).onclick = () => openWheel(w, aromas, (l) => { aromas = l; draw(); });
+  $('.souvenir input[type=file]', f).onchange = async (e) => { const x = e.target.files[0]; e.target.value = ''; if (!x) return; try { pic = await S.readPhoto(x); show(pic.thumb); } catch { toast("Cette image n'a pas pu être ouverte. Essaie avec une autre photo."); } };
+  box.onclick = (e) => { if (e.target.closest('[data-nopic]')) { pic = null; show(''); } };
+  return { values: () => ({ rating: +f.rating.value || 0, note: f.note.value.trim(), tags: pickedTags(f), aromas, moment: f.moment.value.trim() }), async keep(x) { if (pic === undefined) return; try { await S.setMoment(x.id, pic); x.photo = pic ? Date.now() : 0; } catch { toast("La photo n'a pas pu être enregistrée : le téléphone manque de place."); } } };
+}
+function openWheel(w, on, done) {
+  const d = sheet('Roue des arômes', `<p class="hint">Sens le vin, touche une famille, puis ce que tu reconnais.</p><div data-wheelbox></div><p class="tags picked" data-got aria-live="polite"></p>${w ? '<button type="button" class="btn small" data-clue aria-pressed="false">Donne-moi un indice</button>' : ''}<div class="save-bar"><button type="button" class="btn main wide" data-ok>C’est ce que je sens</button></div>`, 'wheel-sheet'); let list = [...on];
+  const got = () => { $('[data-got]', d).innerHTML = aromaTags(list); }, wh = R.wheel($('[data-wheelbox]', d), { on, onChange: (l) => { list = l; got(); } }); got();
+  const clue = $('[data-clue]', d); if (clue) clue.onclick = () => { const x = clue.getAttribute('aria-pressed') !== 'true'; clue.setAttribute('aria-pressed', x); clue.textContent = x ? 'Les points jaunes : ce qu’on y trouve souvent' : 'Donne-moi un indice'; wh.hint(x ? R.usual(w) : []); };
+  $('[data-ok]', d).onclick = () => { d.close(); done(list); };
+}
+
+// Réserver, souvent pour dans des années : une occasion, une date écrite directement (l'année suffit). edit : la réservation à changer.
+function openHold(id, { date = '', label = '', type = '', edit = '', back = false } = {}) {
+  const w = wineById(id), h0 = w?.holds.find((h) => h.id === edit), max = w ? L.free(w) + (h0?.qty || 0) : 0; if (!max) return;
+  if (h0) ({ date, type } = h0), label = h0.label === L.OCCASIONS[h0.type] ? '' : h0.label;
+  const y = new Date().getFullYear(), best = L.drinkWindow(w)?.to, quick = [1, 2, 5, 10, 18, 20].map((n) => [String(y + n), n === 1 ? 'Dans 1 an' : `${n} ans`]); if (best > y && !quick.some(([v]) => +v === best)) quick.push([String(best), `Avant fin ${best}`]);
   const d = sheet(h0 ? 'Changer la réservation' : 'Réserver une bouteille', `<form><p class="lead">${esc(L.fullName(w))}</p>
-    <label class="field"><span>Pour quelle occasion ?</span><input name="label" required maxlength="80" autocomplete="off" placeholder="Noël, les 40 ans de Paul…" value="${esc(label)}"></label>
-    <div class="chips">${ideas.map((f) => `<button type="button" data-idea="${f.date}" data-name="${esc(f.name)}">${esc(f.name)}</button>`).join('')}</div>
-    <div class="field"><span>Quel jour ?</span><input type="hidden" name="date" value="${date}"><div data-cal></div><p class="hint" data-when aria-live="polite"></p></div>
+    <fieldset class="chips"><legend>Pour quelle occasion ?</legend>${Object.entries(L.OCCASIONS).map(([k, t]) => `<label><input type="radio" name="type" value="${k}"${k === type ? ' checked' : ''}><span>${t}</span></label>`).join('')}</fieldset>
+    <label class="field"><span>Un petit mot (facultatif)</span><input name="label" maxlength="80" autocomplete="off" placeholder="Les 18 ans de Léa, les 40 ans de Paul…" value="${esc(label)}"></label>
+    ${dateBox('Pour quand ? L’année suffit', date, { quick, partial: true })}
     <div class="field"><span>Combien ?</span>${stepper('qty', h0?.qty || 1, max)}</div>
     <button class="btn main wide">${h0 ? 'Enregistrer' : 'Réserver'}</button><p class="hint">« Surprends-moi » et les conseils de Claude n'y toucheront pas.</p></form>`), f = $('form', d);
-  const say = () => {
-    const v = f.date.value, s = v && L.status(w, +v.slice(0, 4)), then = { garder: 'elle sera encore un peu jeune', pret: 'elle sera prête à boire', vite: 'elle sera à point, à ne pas repousser', depasse: 'sa date conseillée sera passée' }[s];
-    $('[data-when]', f).innerHTML = v ? `${esc(cap1(holdWhen({ date: v })))}${then ? ` : ${then}` : ''}. <button type="button" class="link" data-nodate>Enlever la date</button>` : 'Sans date pour le moment, tu peux la choisir plus tard.';
-  };
-  const cal = calendar($('[data-cal]', f), { value: date, min: L.today(), marks: holdMarks(edit), onPick: (v) => { f.date.value = v; const feast = L.feasts(+v.slice(0, 4)).find((x) => x.date === v); if (feast && !f.label.value.trim()) f.label.value = feast.name; say(); } });
-  f.addEventListener('click', (e) => {
-    const b = e.target.closest('button'); if (!b) return;
-    if (b.dataset.idea) { f.date.value = b.dataset.idea; f.label.value = b.dataset.name; cal.set(b.dataset.idea); say(); }
-    else if ('nodate' in b.dataset) { f.date.value = ''; cal.set(''); say(); }
-  });
-  say();
+  const then = { garder: 'elle sera encore un peu jeune', pret: 'elle sera prête à boire', vite: 'elle sera à point, à ne pas repousser', depasse: 'sa date conseillée sera passée' };
+  const when = wireDate(f, { min: h0 ? '' : L.today(), marks: holdMarks(edit), say: (v) => { const s = v && then[L.status(w, +v.slice(0, 4))]; return v ? `${cap1(holdWhen({ date: v }))}${s ? ` : ${s}` : ''}.` : 'Sans date pour le moment, tu peux la choisir plus tard.'; } });
+  f.addEventListener('change', (e) => { if (e.target.name !== 'type' || e.target.value !== 'noel') return; const [j, m, a] = when.parts(); if (!j && !m) when.set(`${a.length === 4 ? a : y + (L.today() > `${y}-12-25` ? 1 : 0)}-12-25`); });
   f.onsubmit = (e) => {
-    e.preventDefault();
-    const v = { label: f.label.value, qty: f.qty.value, date: f.date.value }, h = h0 ? L.editHold(w, edit, v) : L.addHold(w, v);
+    e.preventDefault(); if (!when.check()) return;
+    const v = { label: f.label.value, type: f.type.value, qty: f.qty.value, date: when.value }, h = h0 ? L.editHold(w, edit, v) : L.addHold(w, v);
     closeAll(); if (!h) return;
-    toast(h0 ? 'Réservation modifiée' : `${bottles(h.qty)} ${h.qty > 1 ? 'réservées' : 'réservée'} pour ${h.label}`); commit(); if (back) openCalendar(h.date);
+    toast(h0 ? 'Réservation modifiée' : `${bottles(h.qty)} ${h.qty > 1 ? 'réservées' : 'réservée'} pour ${h.label}`); commit(); if (back) openHolds();
   };
 }
 const cap1 = (t) => t[0].toUpperCase() + t.slice(1);
 const holdMarks = (not = '') => { const m = new Map(); for (const { w, h } of L.allHolds(S.state)) if (h.date && h.id !== not) m.set(h.date, [...(m.get(h.date) || []), { color: w.color, label: `${h.label}, ${L.fullName(w)}` }]); return m; };
-const holdRow = ({ w, h }, tools = false) => `<li class="card"><button class="card-main" data-wine="${w.id}">${bottle(w)}<span class="card-txt"><b>${esc(h.label)}</b><small>${esc(L.fullName(w))}</small><small class="when">${holdWhen(h)}</small>${L.promised(w) > L.qty(w) ? '<span class="badge depasse">Il en manque en cave</span>' : ''}</span><span class="count" aria-label="${bottles(h.qty)}">${h.qty}</span></button>${tools ? `<div class="card-tools"><button class="btn small" data-rehold="${h.id}" data-of="${w.id}">Changer</button><button class="btn small" data-free="${h.id}" data-of="${w.id}">Libérer</button></div>` : ''}</li>`;
+const holdRow = ({ w, h }, tools = false) => `<li class="card"><button class="card-main" data-wine="${w.id}">${bottle(w)}<span class="card-txt"><b>${esc(h.label)}</b><small>${esc(L.fullName(w))}</small><small class="when">${cap1(holdWhen(h))}</small>${h.type && h.label !== L.OCCASIONS[h.type] ? `<span class="tags"><span class="badge hold">${L.OCCASIONS[h.type]}</span></span>` : ''}${L.promised(w) > L.qty(w) ? '<span class="badge depasse">Il en manque en cave</span>' : ''}</span><span class="count" aria-label="${bottles(h.qty)}">${h.qty}</span></button>${tools ? `<div class="card-tools"><button class="btn small" data-rehold="${h.id}" data-of="${w.id}">Changer</button><button class="btn small" data-free="${h.id}" data-of="${w.id}">Libérer</button></div>` : ''}</li>`;
 
-// Le calendrier des réservations : on touche un jour, on voit ce qui est prévu, on ajoute une bouteille.
-function openCalendar(date = '') {
-  const all = L.allHolds(S.state), next = all.find((x) => x.h.date >= L.today())?.h.date; let day = date || L.today();
-  const d = sheet('Calendrier', '<div data-cal></div><section data-dayview aria-live="polite"></section><section data-rest></section>', 'cal-sheet');
-  const show = () => {
-    const list = all.filter((x) => x.h.date === day), feast = L.feasts(+day.slice(0, 4)).find((f) => f.date === day)?.name, old = day < L.today();
-    $('[data-dayview]', d).innerHTML = `<h4>${cap1(new Date(day + 'T12:00').toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' }))}${feast ? `<small>${esc(feast)}</small>` : ''}</h4>${list.length ? `<ul class="list">${list.map((x) => holdRow(x, true)).join('')}</ul>` : `<p class="hint">Rien de réservé ce jour-là.</p>`}${old ? '' : `<button class="btn main wide" data-pickday>Choisir une bouteille pour ce jour</button>`}`;
-    const rest = all.filter((x) => x.h.date !== day && (!x.h.date || x.h.date >= L.today() || x.w.holds.length));
-    $('[data-rest]', d).innerHTML = rest.length ? `<h4>${list.length ? 'Les autres réservations' : 'Toutes tes réservations'}</h4><ul class="list">${rest.map((x) => holdRow(x, true)).join('')}</ul>` : '';
-    fillPhotos(d);
-  };
-  if (!date && next) day = next;
-  calendar($('[data-cal]', d), { value: day, marks: holdMarks(), onPick: (v) => { day = v; show(); } }); show();
+// Toutes les réservations, année par année.
+function openHolds() {
+  const all = L.allHolds(S.state), years = [...new Set(all.map((x) => x.h.date.slice(0, 4)))];
+  const d = sheet('Bouteilles réservées', `<button class="btn main wide" data-pickday>Réserver une bouteille</button>${all.length ? years.map((y) => `<section><h4>${y || 'Sans date'}</h4><ul class="list">${all.filter((x) => x.h.date.slice(0, 4) === y).map((x) => holdRow(x, true)).join('')}</ul></section>`).join('') : '<p class="hint">Mets une bouteille de côté pour un anniversaire, une naissance ou un mariage, même dans vingt ans : elle ne sera plus proposée au hasard.</p>'}`, 'cal-sheet');
+  fillPhotos(d);
   d.addEventListener('click', (e) => {
     const b = e.target.closest('button'), s = b?.dataset; if (!b) return;
-    if ('pickday' in s) pickForDay(day);
+    if ('pickday' in s) pickForHold();
     else if (s.rehold) openHold(s.of, { edit: s.rehold, back: true });
-    else if (s.free) { const w = wineById(s.of), old = w.holds; L.dropHold(w, s.free); closeAll(); commit(); openCalendar(day); toast('Réservation libérée', 'Annuler', () => { w.holds = old; closeAll(); commit(); }); }
+    else if (s.free) { const w = wineById(s.of), old = w.holds; L.dropHold(w, s.free); closeAll(); commit(); openHolds(); toast('Réservation libérée', 'Annuler', () => { w.holds = old; closeAll(); commit(); }); }
   });
 }
-// Quelle bouteille pour ce jour-là ? D'abord celles qui seront à point, puis selon tes goûts.
-function pickForDay(date) {
-  const y = +date.slice(0, 4), order = ['vite', 'pret', 'depasse', 'inconnu', 'garder'], ws = S.state.wines.filter((w) => L.free(w)); let color = '';
+// Quelle bouteille mettre de côté ? Celles qui se gardent le plus longtemps d'abord.
+function pickForHold() {
+  const ws = S.state.wines.filter((w) => L.free(w)), last = (w) => L.drinkWindow(w)?.to || 0; let color = '';
   if (!ws.length) return toast(S.state.wines.some(L.qty) ? 'Toutes tes bouteilles sont déjà réservées.' : 'Ta cave est vide pour l’instant.');
-  const kinds = Object.keys(L.COLORS).filter((c) => ws.some((w) => w.color === c)), feast = L.feasts(y).find((f) => f.date === date)?.name || '';
-  const d = sheet(feast || dateFr(date), `<input type="search" autocomplete="off" placeholder="Nom, année, région, plat…" aria-label="Rechercher">${kinds.length > 1 ? `<div class="chips">${kinds.map((c) => `<button type="button" data-color="${c}" data-c="${c}" aria-pressed="false"><i></i>${L.COLORS[c].label}</button>`).join('')}</div>` : ''}<ul class="list" data-hits></ul>`), i = $('input', d);
+  const kinds = Object.keys(L.COLORS).filter((c) => ws.some((w) => w.color === c));
+  const d = sheet('Quelle bouteille ?', `<input type="search" autocomplete="off" placeholder="Nom, année, région, plat…" aria-label="Rechercher">${kinds.length > 1 ? `<div class="chips">${kinds.map((c) => `<button type="button" data-color="${c}" data-c="${c}" aria-pressed="false"><i></i>${L.COLORS[c].label}</button>`).join('')}</div>` : ''}<ul class="list" data-hits></ul>`), i = $('input', d);
   const draw = () => {
-    const hits = L.search(ws, { q: i.value, color }).map((w) => ({ w, s: L.status(w, y) })).sort((a, b) => order.indexOf(a.s) - order.indexOf(b.s) || (fit(b.w) ?? 50) - (fit(a.w) ?? 50));
-    $('[data-hits]', d).innerHTML = hits.slice(0, 60).map(({ w, s }) => `<li class="card"><button class="card-main" data-hit="${w.id}">${bottle(w)}<span class="card-txt"><b>${esc(L.fullName(w))}</b><small>${esc([w.producer, w.region].filter(Boolean).join(' · '))}</small><span class="tags">${sizeTag(w)}${s === 'inconnu' ? '' : `<span class="badge ${s}">${{ vite: 'À point ce jour-là', pret: 'Prête ce jour-là', garder: 'Encore jeune', depasse: 'Date passée' }[s]}</span>`}${fitTag(w)}</span></span><span class="count" aria-label="${plural(L.free(w), 'libre')}">${L.free(w)}</span></button></li>`).join('') || '<li class="hint">Aucun vin trouvé.</li>';
+    const hits = L.search(ws, { q: i.value, color }).sort((a, b) => last(b) - last(a));
+    $('[data-hits]', d).innerHTML = hits.slice(0, 60).map((w) => `<li class="card"><button class="card-main" data-hit="${w.id}">${bottle(w)}<span class="card-txt"><b>${esc(L.fullName(w))}</b><small>${esc([w.producer, w.region].filter(Boolean).join(' · '))}</small><span class="tags">${sizeTag(w)}${last(w) ? `<span class="badge">Se garde jusqu’en ${last(w)}</span>` : ''}${fitTag(w)}</span></span><span class="count" aria-label="${plural(L.free(w), 'libre')}">${L.free(w)}</span></button></li>`).join('') || '<li class="hint">Aucun vin trouvé.</li>';
     fillPhotos(d);
   };
   i.oninput = draw; draw();
-  d.addEventListener('click', (e) => { const b = e.target.closest('button'); if (b?.dataset.hit) { d.close(); openHold(b.dataset.hit, { date, label: feast, back: true }); } else if (b?.dataset.c) { color = color === b.dataset.c ? '' : b.dataset.c; $$('[data-c]', d).forEach((x) => x.setAttribute('aria-pressed', x.dataset.c === color)); draw(); } });
+  d.addEventListener('click', (e) => { const b = e.target.closest('button'); if (b?.dataset.hit) { d.close(); openHold(b.dataset.hit, { back: true }); } else if (b?.dataset.c) { color = color === b.dataset.c ? '' : b.dataset.c; $$('[data-c]', d).forEach((x) => x.setAttribute('aria-pressed', x.dataset.c === color)); draw(); } });
+}
+
+// La vie du millésime : la météo de son année, puis ce que le monde a vécu pendant qu'il dormait.
+function openLife(id) {
+  const w = wineById(id); if (!w || !V.hasLife(w)) return; const s = V.weather(w), t = s && V.tell(s), y = w.vintage, now = new Date().getFullYear(), then = V.story(y), rows = V.life(w, S.state.history, now, L.drinkWindow(w));
+  const cols = (kind, list, usual, fmt) => { // six mois : la barre de l'année, et le trait de la moyenne de l'époque
+    const lo = kind === 'temp' ? Math.min(...list, ...usual) - 4 : 0, hi = Math.max(...list, ...usual), pct = (v) => (((v - lo) / (hi - lo)) * 100).toFixed(1);
+    return `<div class="season ${kind}">${V.MONTHS.map((m, i) => `<div><b>${fmt(list[i])}</b><span><i style="height:${pct(list[i])}%"></i><u style="bottom:${pct(usual[i])}%"></u></span><small><abbr title="${m}, moyenne ${fmt(usual[i])}">${m.slice(0, 4).replace('Juil', 'Juil.').replace('Sept', 'Sept.').replace('Avri', 'Avril')}</abbr></small></div>`).join('')}</div>`; };
+  const d = sheet(`${y}, la vie du millésime`, `<div class="life-top"><strong>${y}</strong><div><h3>${esc(L.fullName(w))}</h3><p>${now === y ? 'Né cette année' : `${plural(now - y, 'an')} de vie`}</p></div></div>
+    ${s ? `<section><h4>${t.title}<small>relevés à ${esc(s.place)}</small></h4><ul class="facts">${t.facts.map((x) => `<li>${esc(x)}</li>`).join('')}</ul><p>${esc(t.wine)}</p>
+      <h5>Température moyenne</h5>${cols('temp', s.temp, s.usual.temp, (v) => `${Math.round(v)}°`)}<h5>Pluie, en millimètres</h5>${cols('rain', s.rain, s.usual.rain, (v) => String(Math.round(v)))}<p class="hint key"><i></i>moyenne de l’époque</p></section>` : `<p class="hint">Pas de relevés météo pour ce vin : ils existent pour les régions de France, depuis 1945.</p>`}
+    ${then ? `<section><h4>Cette année-là</h4><ul class="facts">${then.map((x) => `<li>${esc(x)}</li>`).join('')}</ul></section>` : ''}
+    <section><h4>Pendant qu’il dormait</h4><ol class="lifeline">${rows.map((r, i) => `<li class="${r.mine ? 'mine' : ''}${r.year > now ? ' later' : ''}"><b>${i && rows[i - 1].year === r.year ? '' : r.year}</b><span>${esc(r.text)}</span></li>`).join('')}</ol></section>`, 'full');
+  return d;
+}
+
+// Le mur des souvenirs : une bouteille vide par vin bu, la plus récente en haut.
+const drunk = () => S.state.history.filter((h) => h.type === 'out' && h.reason === 'bue').sort((a, b) => b.date.localeCompare(a.date) || b.at - a.at);
+async function openWall(first = '') {
+  const list = drunk(); if (!list.length) return toast('Le mur se remplit quand tu bois une bouteille : sors-en une de ta cave.');
+  const { d, root, panel, title } = theatre('Mur des souvenirs'); title.textContent = 'Mur des souvenirs'; let scene = null, pics = 0;
+  const items = list.map((h) => ({ id: h.id, h, date: h.date, photo: h.photo, wine: wineById(h.wineId) || L.cleanWine({ id: `parti-${h.wineId || h.id}`, name: h.label, color: h.color }) }));
+  const onState = ({ state, item }) => {
+    if (state === 'move') { panel.innerHTML = ''; return; }
+    if (state === 'home') { const n = list.reduce((t, h) => t + h.qty, 0); panel.innerHTML = `<p>${n > 1 ? `${n} bouteilles bues.` : 'Une bouteille bue.'} Touche une bouteille pour revivre le moment.</p>`; return; }
+    const h = item.h, i = items.indexOf(item), me = ++pics;
+    panel.innerHTML = `<div class="c3d-card memory"><div data-pic></div><div><h3>${esc(h.label)}</h3><p>${esc(new Date(h.date + 'T12:00').toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }))}${h.qty > 1 ? `, ${bottles(h.qty)}` : ''}</p>${h.rating ? `<p>${stars(h.rating)}</p>` : ''}${h.moment ? `<p class="why">${esc(h.moment)}</p>` : ''}${h.hold ? `<p class="why">Elle attendait : ${esc(h.hold)}.</p>` : ''}${h.note ? `<p class="why">« ${esc(h.note)} »</p>` : ''}${h.aromas.length ? `<p class="tags">${aromaTags(h.aromas)}</p>` : ''}</div></div>
+      <div class="actions"><button class="btn" data-step3="-1"${i ? '' : ' disabled'}>Plus récente</button><button class="btn main" data-memo="${h.id}">${h.moment || h.note || h.photo ? 'Modifier' : 'Ajouter un souvenir'}</button><button class="btn" data-step3="1"${i < items.length - 1 ? '' : ' disabled'}>Plus ancienne</button></div>`;
+    if (h.photo) S.getMoment(h.id).then((p) => { const b = $('[data-pic]', panel); if (p && b && me === pics) b.innerHTML = `<img src="${p.full}" alt="Photo du moment">`; });
+    panel.dataset.at = i;
+  };
+  panel.onclick = (e) => { const s = e.target.closest('button')?.dataset; if (!s || !scene || scene.busy) return; if (s.step3) scene.open(items[+panel.dataset.at + +s.step3].id); else if (s.memo) openLog(s.memo); };
+  try {
+    const [{ createWall }] = await Promise.all([import('./wall3d.js'), ready3d({ empty: true })]); if (!d.isConnected) return;
+    d.scene = scene = createWall({ root, ...look3d(), items, getPhoto: S.getMoment, onState }); if (first) scene.open(first);
+  } catch (e) { console.warn(e); d.close(); toast('La vue 3D ne marche pas sur cet appareil. Tes souvenirs restent dans le journal.'); }
 }
 
 function openDrink(id, from, rating = 0) {
@@ -487,29 +554,29 @@ function openDrink(id, from, rating = 0) {
     ${w.places.length > 1 ? `<label class="field"><span>Prise où ?</span><select name="place">${w.places.map((p, i) => `<option value="${i}">${esc(L.placeName(p))} (${p.qty})</option>`).join('')}</select></label>` : `<p class="hint">${esc(L.placeName(w.places[0]))}</p>`}
     <div class="field"><span>Combien ?</span>${stepper('qty', 1, w.places[0].qty)}</div>
     ${w.holds.length ? `<label class="field"><span>Est-ce une bouteille réservée ?</span><select name="hold"><option value="">Non${L.free(w) ? `, une des ${L.free(w)} libres` : ''}</option>${w.holds.map((h) => `<option value="${h.id}">${esc(h.label)} (${h.qty})</option>`).join('')}</select></label>` : ''}
-    <div data-taste>${starPicker(rating)}
-    <label class="field"><span>Ton avis (facultatif)</span><textarea name="note" rows="3" maxlength="2000" placeholder="Parfait avec le gigot…"></textarea></label>${tagPicker()}<p class="hint">Tes étoiles et tes avis servent à te proposer des vins faits pour toi.</p></div>
+    <div data-taste>${tasteForm({ rating })}<p class="hint">Tes étoiles et tes avis servent à te proposer des vins faits pour toi.</p></div>
     ${dateField()}
     <button class="btn main wide">Valider la sortie</button></form>`);
-  const f = $('form', d);
+  const f = $('form', d), when = wireDate(f, { max: L.today() }), taste = wireTaste(f, w);
   const here = from ? w.places.findIndex((p) => L.fold(p.rack) === L.fold(from.rack) && L.fold(p.shelf) === L.fold(from.shelf)) : -1;
   if (f.place && here > 0) { f.place.value = here; f.qty.max = w.places[here].qty; }
   if (f.place) f.place.onchange = () => { f.qty.max = w.places[f.place.value].qty; f.qty.value = Math.min(f.qty.value, f.qty.max); };
   f.addEventListener('change', () => { $('[data-taste]', f).hidden = f.reason.value !== 'bue'; });
   if (f.hold && !L.free(w)) f.hold.value = w.holds[0].id;
   f.onsubmit = async (e) => {
-    e.preventDefault();
+    e.preventDefault(); if (!when.check()) return;
     const n = Math.min(+f.qty.value, L.qty(w)), wanted = f.hold?.value;
     if (!wanted && n > L.free(w) && !(await ask('Cette bouteille est réservée', `Elle est mise de côté pour : ${w.holds.map((h) => h.label).join(', ')}. La sortir quand même ?`, 'La sortir', 'La garder'))) return;
     const h0 = w.holds.find((h) => h.id === wanted);
     if (h0 && n > h0.qty) return toast(`Pour « ${h0.label} », tu as réservé ${bottles(h0.qty)}.`);
     const bue = f.reason.value === 'bue';
     const h = L.takeBottles(S.state, id, f.place ? +f.place.value : 0, f.qty.value, {
-      reason: f.reason.value, date: f.date.value, rating: bue ? +f.rating.value || 0 : 0, note: bue ? f.note.value.trim() : '', tags: bue ? pickedTags(f) : [], holdId: wanted,
+      reason: f.reason.value, date: f.date.value, ...(bue ? taste.values() : {}), holdId: wanted,
     });
+    if (h && bue) await taste.keep(h);
     closeAll();
     if (!h) return;
-    toast(`${bottles(h.qty)} ${h.qty > 1 ? 'sorties' : 'sortie'} de la cave`, 'Annuler', () => { L.undo(S.state, h.id); commit(); });
+    toast(`${bottles(h.qty)} ${h.qty > 1 ? 'sorties' : 'sortie'} de la cave`, 'Annuler', () => { L.undo(S.state, h.id); S.setMoment(h.id, null).catch(() => {}); commit(); });
     commit();
   };
 }
@@ -521,9 +588,9 @@ function openStock(id) {
     <div class="two"><label class="field"><span>Cave</span>${cellarSelect('name="rack"', p.rack || ui.rack)}</label><label class="field"><span>Clayette</span>${shelfSelect('name="shelf"', p.rack || ui.rack, p.shelf)}</label></div>
     ${dateField()}
     <button class="btn main wide">Ajouter à la cave</button>${lists()}</form>`);
-  const f = $('form', d);
+  const f = $('form', d), when = wireDate(f, { max: L.today() });
   f.onsubmit = (e) => {
-    e.preventDefault();
+    e.preventDefault(); if (!when.check()) return;
     const h = L.addBottles(S.state, id, { rack: f.rack.value, shelf: f.shelf.value }, f.qty.value, { date: f.date.value });
     closeAll();
     if (!h) return;
@@ -537,7 +604,7 @@ function openEdit(id, ask = false) {
   const row = (p) => `<div class="place-row"><label class="cave"><small>Cave</small>${cellarSelect('data-p="rack"', p.rack)}</label><label><small>Clayette</small>${shelfSelect('data-p="shelf"', p.rack, p.shelf)}</label>${stepper('pq', p.qty, 999, 0)}</div>`;
   const d = sheet(old ? 'Modifier la fiche' : 'Nouveau vin', `<form>
     <div class="photo-edit"><div class="hero" id="pv"></div><div class="thumbs" id="thumbs"></div><div class="actions" id="shotTools"></div>
-      <div class="actions"><label class="btn">Photographier<input type="file" accept="image/*" capture="environment" hidden></label><label class="btn">Choisir des photos<input type="file" accept="image/*" multiple hidden></label></div><div id="frame" aria-live="polite"></div></div>
+      <div class="actions"><label class="btn">Photo du recto<input type="file" accept="image/*" capture="environment" hidden></label><label class="btn last">Choisir des photos<input type="file" accept="image/*" multiple hidden></label><label class="btn">Photo du verso<input type="file" accept="image/*" capture="environment" hidden></label></div><div id="frame" aria-live="polite"></div></div>
     <section class="ai" id="ai" aria-live="polite"></section>
     <label class="field"><span>Nom du vin</span><em class="must">obligatoire</em><input name="name" required maxlength="120" autocomplete="off" value="${esc(w.name)}" placeholder="Ex. Côte-Rôtie"></label>
     <fieldset class="chips"><legend>Couleur</legend>${Object.entries(L.COLORS).map(([k, c]) => `<label data-color="${k}"><input type="radio" name="color" value="${k}"${w.color === k ? ' checked' : ''}><span><i></i>${c.label}</span></label>`).join('')}</fieldset>
@@ -563,20 +630,23 @@ function openEdit(id, ask = false) {
   // --- les photos : autant qu'on veut (8 au plus), une seule sert d'affiche ---
   let shots = [], fav = 0, cur = 0, touched = false, framing = null;
   const loaded = old?.photo ? S.getShots(old.id).then((p) => { shots = p.shots; fav = cur = p.fav; gallery(); }) : Promise.resolve();
+  const on3d = (s) => (s === S.pickLabel(shots, 'recto') ? 'recto' : s === S.pickLabel(shots, 'verso') ? 'verso' : 'non');
   const gallery = () => {
     const s = shots[cur]; pv.innerHTML = s ? `<img src="${s.full}" alt="Photo ${cur + 1}">` : '';
     $('#thumbs', d).innerHTML = shots.length > 1 ? shots.map((x, i) => `<button type="button" data-shot="${i}" aria-pressed="${i === cur}" aria-label="Photo ${i + 1}${i === fav ? ', photo favorite' : ''}"><img src="${x.thumb}" alt="">${i === fav ? '<b aria-hidden="true">★</b>' : ''}</button>`).join('') : '';
-    $('#shotTools', d).innerHTML = s ? `${shots.length > 1 ? `<button type="button" class="btn small" data-fav${cur === fav ? ' disabled' : ''}>${cur === fav ? '★ Favorite' : '☆ Mettre en favori'}</button>` : ''}<button type="button" class="btn small" data-crop>Recadrer</button><button type="button" class="btn small danger-txt" id="rmPhoto">Retirer</button>${framing ? '' : `<button type="button" class="btn small wide" data-frame>${svg('M12 3l2 6 6 2-6 2-2 6-2-6-6-2 6-2z')}L’IA choisit et recadre l’étiquette</button>`}` : '';
+    $('#shotTools', d).innerHTML = s ? `${shots.length > 1 ? `<button type="button" class="btn small" data-fav${cur === fav ? ' disabled' : ''}>${cur === fav ? '★ Favorite' : '☆ Mettre en favori'}</button>` : ''}<button type="button" class="btn small" data-crop>Recadrer</button>${s.cropped ? `<div class="side3d" role="group" aria-label="Sur la bouteille en 3D"><span>Sur la bouteille 3D</span>${[['recto', 'Recto'], ['verso', 'Verso'], ['non', 'Non']].map(([k, t]) => `<button type="button" data-side="${k}" aria-pressed="${on3d(s) === k}">${t}</button>`).join('')}</div>` : ''}<button type="button" class="btn small danger-txt" id="rmPhoto">Retirer</button>${framing ? '' : `<button type="button" class="btn small wide" data-frame>${svg('M12 3l2 6 6 2-6 2-2 6-2-6-6-2 6-2z')}L’IA recadre recto et verso</button>`}` : '';
   };
   const addShot = (s, main = false) => { if (shots.length >= S.MAX_SHOTS) { toast(`${S.MAX_SHOTS} photos au maximum.`); return false; } shots.push(s); cur = shots.length - 1; if (main) fav = cur; touched = true; gallery(); return true; };
   const forAi = async () => { await loaded; const out = []; for (const s of shots.filter((x) => !x.cropped).slice(0, 5)) { const src = s.scan || s.full, i = await S.open(src); out.push({ src, w: i.naturalWidth, h: i.naturalHeight, shot: s }); } return out; };
   // Le recadrage proposé : on compare, puis on accepte, on ajuste ou on refuse.
-  async function suggest(box, sent) {
-    const from = sent[box.photo]; let made; try { made = await S.crop(from.src, box); } catch { return; }
-    if (!d.isConnected) return;
-    const el = $('#frame', d); el.innerHTML = `<section class="frame-prop"><h4>Voilà ta photo favorite ?</h4><div><figure><img src="${from.shot.thumb}" alt=""><figcaption>Avant</figcaption></figure><figure><img src="${made.full}" alt=""><figcaption>Après</figcaption></figure></div>${box.why ? `<p class="hint">${esc(box.why)}</p>` : ''}<div class="actions"><button type="button" class="btn small" data-no>Non merci</button><button type="button" class="btn small" data-adjust>Ajuster</button><button type="button" class="btn small main" data-yes>Mettre en favori</button></div></section>`;
-    const take = (s) => { if (addShot({ ...s, cropped: true }, true)) el.replaceChildren(); };
-    $('[data-no]', el).onclick = () => el.replaceChildren(); $('[data-yes]', el).onclick = () => take(made); $('[data-adjust]', el).onclick = () => openCrop(from.src, box, take);
+  const setSide = (shot, side) => { shots.forEach((x) => { if (x !== shot && x.cropped && on3d(x) === side) x.side = 'non'; }); shot.side = side; };
+  async function suggest({ front, back, why = '' }, sent) {
+    const made = {}; for (const [side, box] of [['recto', front], ['verso', back]]) if (box) try { made[side] = await S.crop(sent[box.photo].src, box); } catch { /* photo illisible */ }
+    const sides = Object.keys(made); if (!d.isConnected || !sides.length) return; const main = made.recto ? 'recto' : 'verso', box = main === 'recto' ? front : back, both = sides.length > 1;
+    const el = $('#frame', d); el.innerHTML = `<section class="frame-prop"><h4>${main === 'verso' ? 'Voilà le verso, recadré' : both ? 'Voilà tes étiquettes, recto et verso' : 'Voilà ta photo favorite ?'}</h4><div class="${both ? 'both' : ''}">${both ? '' : `<figure><img src="${sent[box.photo].shot.thumb}" alt=""><figcaption>Avant</figcaption></figure>`}${sides.map((k) => `<figure><img src="${made[k].full}" alt=""><figcaption>${both ? cap1(k) : 'Après'}</figcaption></figure>`).join('')}</div>${why ? `<p class="hint">${esc(why)}</p>` : ''}<p class="hint">Elle${both ? 's habilleront' : ' habillera'} aussi ta bouteille en 3D.</p><div class="actions"><button type="button" class="btn small" data-no>Non merci</button><button type="button" class="btn small" data-adjust>Ajuster</button><button type="button" class="btn small main" data-yes>${main === 'verso' ? 'Garder' : 'Mettre en favori'}</button></div></section>`;
+    const take = (first) => { // le recto devient la photo favorite, le verso va juste derrière la bouteille
+      for (const k of both ? ['verso', 'recto'] : [main]) { const s = { ...(k === main ? first : made[k]), cropped: true }; if (!addShot(s, k === 'recto')) return; setSide(s, k); } gallery(); el.replaceChildren(); };
+    $('[data-no]', el).onclick = () => el.replaceChildren(); $('[data-yes]', el).onclick = () => take(made[main]); $('[data-adjust]', el).onclick = () => openCrop(sent[box.photo].src, box, take);
   }
   async function frameIt() {
     if (framing) return; if (!AI.getKey()) return openKey(() => { if (d.isConnected) frameIt(); });
@@ -590,6 +660,7 @@ function openEdit(id, ask = false) {
     const b = e.target.closest('button'), s = b?.dataset; if (!b) return;
     if (s.shot) { cur = +s.shot; gallery(); }
     else if ('fav' in s) { fav = cur; touched = true; gallery(); }
+    else if (s.side) { setSide(shots[cur], s.side); touched = true; gallery(); }
     else if ('crop' in s) openCrop(shots[cur].scan || shots[cur].full, null, (x) => addShot({ ...x, cropped: true }, cur === fav));
     else if ('frame' in s) frameIt();
     else if (b.id === 'rmPhoto') { shots.splice(cur, 1); if (fav > cur || fav >= shots.length) fav = Math.max(0, fav - 1); cur = Math.min(cur, Math.max(0, shots.length - 1)); touched = true; gallery(); }
@@ -667,7 +738,7 @@ function openEdit(id, ask = false) {
       const head = { sure: 'Bouteille reconnue.', moyenne: 'Bouteille reconnue en partie.', faible: 'Reconnaissance incertaine.' }[r.confidence];
       idle(`${head} ${r.check || (f.vintage.value ? 'Relis la fiche avant d’enregistrer.' : 'Pense à ajouter le millésime.')} (coût : ${cents(AI.lastCost)})`, r.confidence === 'sure' ? 'ok' : 'warn', photos.length > 1 ? '' : BACK);
       if (r.found !== false) propose(r);
-      if (!shots.some((s) => s.cropped)) { const box = AI.labelBox(r, photos); if (box) suggest(box, photos); } // la même analyse a repéré l'étiquette : rien de plus à payer
+      const front = !S.pickLabel(shots, 'recto') && AI.labelBox(r, photos), back = !S.pickLabel(shots, 'verso') && AI.labelBox(r, photos, 'back'); if (front || back) suggest({ front, back }, photos); // la même analyse a repéré l'étiquette : rien de plus à payer
     } catch (e) {
       if (!d.isConnected || run !== me || e.code === 'abort') return;
       idle(e.message || "L'analyse n'a pas fonctionné. Réessaie.", 'warn', e.code === 'auth' ? '<button type="button" class="btn small" data-key>Changer la clé</button>' : '');
@@ -742,15 +813,16 @@ function openLog(id) {
   const h = S.state.history.find((x) => x.id === id);
   if (!h) return;
   const d = sheet(h.type === 'in' ? 'Entrée en cave' : 'Sortie de cave', `<p class="lead">${esc(h.label)}</p>
-    <p>${bottles(h.qty)}, le ${dateFr(h.date)}<br><span class="hint">${esc(L.placeName(h))}</span></p>${h.hold ? `<p>Réservée pour : ${esc(h.hold)}</p>` : ''}${h.type === 'out' && h.reason === 'bue' ? `<form>${starPicker(h.rating)}${tagPicker(h.tags)}<label class="field"><span>Ton avis</span><textarea name="note" rows="3" maxlength="2000">${esc(h.note)}</textarea></label><button class="btn main wide">Enregistrer mon avis</button></form>` : ''}
-    <div class="actions">${wineById(h.wineId) ? '<button class="btn" data-a="wine">Voir la fiche</button>' : ''}<button class="btn danger-txt" data-a="undo">Annuler ce mouvement</button></div>`);
+    <p>${bottles(h.qty)}, le ${dateFr(h.date)}<br><span class="hint">${esc(L.placeName(h))}</span></p>${h.hold ? `<p>Réservée pour : ${esc(h.hold)}</p>` : ''}${h.type === 'out' && h.reason === 'bue' ? `<form>${tasteForm(h)}<button class="btn main wide">Enregistrer mon avis</button></form>` : ''}
+    ${h.type === 'out' && h.reason === 'bue' ? `<button class="btn wide" data-wall="${h.id}">${WALL}Voir sur le mur des souvenirs</button>` : ''}<div class="actions">${wineById(h.wineId) ? '<button class="btn" data-a="wine">Voir la fiche</button>' : ''}<button class="btn danger-txt" data-a="undo">Annuler ce mouvement</button></div>`);
   const f = $('form', d);
-  if (f) f.onsubmit = (e) => { e.preventDefault(); Object.assign(h, { rating: +f.rating.value || 0, note: f.note.value.trim(), tags: pickedTags(f) }); closeAll(); commit(); toast('Avis enregistré'); };
+  const taste = f && wireTaste(f, wineById(h.wineId), h);
+  if (f) f.onsubmit = async (e) => { e.preventDefault(); Object.assign(h, taste.values()); await taste.keep(h); const wall = !!$('dialog.c3d'); closeAll(); commit(); toast('Avis enregistré'); if (wall) openWall(h.id); };
   d.addEventListener('click', async (e) => {
     const a = e.target.closest('[data-a]')?.dataset.a;
     if (a === 'wine') { closeAll(); openWine(h.wineId); }
     if (a === 'undo' && await ask('Annuler ce mouvement ?', h.type === 'in' ? 'Les bouteilles ajoutées seront retirées de la cave.' : 'Les bouteilles seront remises à leur place et ta note sera effacée.', 'Annuler le mouvement', 'Garder')) {
-      closeAll(); L.undo(S.state, id); commit(); toast('Mouvement annulé');
+      closeAll(); L.undo(S.state, id); S.setMoment(id, null).catch(() => {}); commit(); toast('Mouvement annulé');
     }
   });
 }
@@ -805,9 +877,11 @@ function openTastes() {
   const d = sheet('Mes goûts', `<p>${p.rated ? `Appris de ${plural(p.rated, 'bouteille notée', 'bouteilles notées')}, ${p.average.toLocaleString('fr-FR', { maximumFractionDigits: 1 })} sur 5 en moyenne.` : "Note les bouteilles que tu bois : tes étoiles, tes avis et tes commentaires dessinent tes goûts tout seuls."}</p>
     ${p.rated < 3 ? `<p class="hint">Encore ${plural(3 - p.rated, 'note')} et chaque vin aura son score « pour toi ».</p>` : ''}
     ${todo.length ? `<section><h4>À noter</h4><ul class="log">${todo.map((h) => logRow(h)).join('')}</ul></section>` : ''}
+    ${p.aromas.length ? `<section><h4>Ton nez<small>${plural(p.aromas.reduce((n, x) => n + x.n, 0), 'arôme noté', 'arômes notés')}</small></h4><div data-nose></div><p class="tags">${p.aromas.slice(0, 8).map((x) => `<span class="badge aroma-tag" style="--c:${R.colorOf(x.id)}">${esc(x.name)}${x.n > 1 ? ` × ${x.n}` : ''}</span>`).join('')}</p></section>` : ''}
     ${block('Couleurs', p.colors)}${block('Régions', p.regions)}${block('Cépages', p.grapes)}${cloud('Tu aimes', p.likes)}${cloud('Tu aimes moins', p.dislikes)}
     <form><label class="field"><span>Avec tes mots</span><textarea name="tastes" rows="4" maxlength="1000" placeholder="J'aime les rouges souples, pas trop de bois, et les blancs secs…">${esc(S.state.tastes)}</textarea></label><button class="btn main wide">Enregistrer</button></form>
     <p class="hint">Claude reçoit ces goûts seulement quand tu lui demandes un vin pour un repas ou au restaurant.</p>`), f = $('form', d);
+  if ($('[data-nose]', d)) R.portrait($('[data-nose]', d), p.all);
   d.isDirty = () => f.tastes.value.trim() !== S.state.tastes;
   f.onsubmit = (e) => { e.preventDefault(); S.state.tastes = f.tastes.value.trim(); closeAll(); commit(); toast('Tes goûts sont enregistrés'); };
 }
@@ -870,7 +944,7 @@ function theatre(label) {
   return { d, root: $('.c3d-view', d), panel: $('.c3d-panel', d), title: $('h2', d) };
 }
 const look3d = () => ({ colors: Object.fromEntries(Object.entries(L.COLORS).map(([k, c]) => [k, c.hex])), reduced: matchMedia('(prefers-reduced-motion: reduce)').matches });
-const ready3d = () => Promise.all([document.fonts.load("20px 'Young Serif'").catch(() => {}), import('./stage3d.js').then((m) => m.prepare())]);
+const ready3d = (o) => Promise.all([document.fonts.load("20px 'Young Serif'").catch(() => {}), import('./stage3d.js').then((m) => Promise.all([m.prepare(o), m.realLabels(S.state.wines.filter((w) => w.photo).map((w) => ({ id: w.id, at: w.photo, small: () => S.getLabel(w.id), full: (side) => S.getLabelFull(w.id, side) })))]))]);
 const wineCard = (w, extra = '') => `<div class="c3d-card">${w.photo ? bottle(w) : ''}<div><h3>${esc(L.fullName(w))}</h3><p>${esc([w.producer, w.region].filter(Boolean).join(' · '))}</p><p class="tags">${sizeTag(w)}${badge(w)}${holdTag(w)}${fitTag(w)}${!extra.includes('brief') && priceText(w) ? `<span>${priceText(w)}</span>` : ''}</p>${extra}</div></div>`;
 // L'essentiel d'un vin en quatre cases : avec quoi, quand, combien, où.
 const brief = (w) => {
@@ -1145,7 +1219,9 @@ document.addEventListener('click', async (e) => {
   else if (s.hold) openHold(s.hold);
   else if (s.rehold && !b.closest('.cal-sheet')) openHold(s.of, { edit: s.rehold });
   else if (s.unhold) { const w = wineById(s.of), old = w.holds; L.dropHold(w, s.unhold); closeAll(); commit(); openWine(w.id); toast('Réservation libérée', 'Annuler', () => { w.holds = old; closeAll(); commit(); }); }
-  else if ('calendar' in s) openCalendar();
+  else if ('holds' in s) openHolds();
+  else if (s.life) openLife(s.life);
+  else if (s.wall !== undefined) { closeAll(); openWall(s.wall); }
   else if ('blind' in s) openBlind();
   else if ('resto' in s) openMenu();
   else if ('tastes' in s) openTastes();

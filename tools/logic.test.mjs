@@ -213,3 +213,28 @@ test('les bouteilles réservées sont repérées dans la cave, sans en compter d
   const s = L.cleanState({ wines: [{ name: 'x', places: [{ rack: 'Cave cuisine', shelf: '1', qty: 2 }, { rack: 'Garage', qty: 3 }], holds: [{ label: 'Noël', qty: 3 }] }, { name: 'y', places: [{ rack: 'Garage', qty: 1 }] }] });
   assert.deepEqual(L.layout(s).flatMap((c) => c.shelves.flatMap((x) => x.items.map((i) => i.held))), [2, 1, 0]);
 });
+
+test('dates écrites à la main, année seule comprise', () => {
+  const R = L.readDate; assert.deepEqual([R('25', '12', '2035'), R('', '', '2035', true), R('', '6', '35', true), R('', '', '', true)], ['2035-12-25', '2035', '2035-06', '']);
+  for (const bad of [['31', '2', '2035'], ['', '', '2035'], ['5', '', '2035', true], ['1', '13', '2035'], ['x', '1', '2035'], ['1', '1', '203', true]]) assert.equal(R(...bad), null, bad.join('/'));
+  const w = L.cleanWine({ name: 'x', places: [{ rack: 'a', qty: 5 }], holds: [{ type: 'majorite', date: '2042', qty: 1 }, { type: 'faux', label: 'Noël', date: '2035-12-25', qty: 1 }, { label: 'Un jour', date: '20-1', qty: 1 }] });
+  assert.deepEqual(w.holds.map((h) => [h.type, h.label, h.date]), [['', 'Noël', '2035-12-25'], ['majorite', '18 ans', '2042'], ['', 'Un jour', '']]);
+  assert.equal(L.lastDay('2035-02') >= '2035-02-28', true);
+  const s = L.cleanState({ wines: [w], history: [] }), e = L.takeBottles(s, w.id, 0, 1, { holdId: s.wines[0].holds[1].id }); L.undo(s, e.id); assert.equal(s.wines[0].holds.find((h) => h.date === '2042').type, 'majorite');
+});
+test('vie du millésime : vraie météo et fil des années', async () => {
+  const V = await import('../www/js/vintage.js'), { STATIONS } = await import('../www/js/climat.js'), { YEARS } = await import('../www/js/annees.js');
+  for (const [k, [, s]] of Object.entries(STATIONS)) { const y = s.split(';'); assert.equal(y.length, 82, k); for (const r of y) if (r) assert.equal(r.split(',').map(Number).filter(Number.isFinite).length, 14, k); }
+  for (let y = 1945; y <= 2025; y++) assert.equal(YEARS[y]?.length, 2, String(y));
+  assert.match(V.tell(V.season(1961, 'bordeaux')).title, /chaude et très sèche/); assert.match(V.tell(V.season(2013, 'bordeaux')).title, /fraîche et très pluvieuse/);
+  assert.equal(V.season(1950, 'corse').place, 'Marseille' === V.season(1948, 'corse').place ? 'Ajaccio' : ''); assert.equal(V.season(2015, 'mars'), null);
+  const w = L.cleanWine({ id: 'v', name: 'x', vintage: 2015, places: [] }), l = V.life(w, [{ wineId: 'v', type: 'in', date: '2019-03-02', qty: 6 }, { wineId: 'v', type: 'out', reason: 'bue', date: '2021-03-02', qty: 1 }], 2024, { from: 2020, to: 2030 });
+  assert.equal(l[0].text, 'Le raisin est récolté.'); assert.ok(l.some((x) => x.year === 2019 && x.text.startsWith('6 bouteilles'))); assert.equal(l.at(-1).year, 2030); assert.equal(V.hasLife(L.cleanWine({ vintage: 1920 })), false);
+});
+test('roue des arômes : dix familles, indices et comptes', async () => {
+  const R = await import('../www/js/aroma.js'); assert.equal(R.FAMILIES.length, 10); assert.equal(Object.keys(R.AROMAS).length, 60);
+  for (const g of ['Syrah, Grenache', 'Cabernet sauvignon, Merlot', 'Riesling', '']) for (const c of ['rouge', 'blanc']) for (const a of R.usual({ grapes: g, color: c })) assert.ok(R.AROMAS[a], a);
+  assert.ok(!R.usual({ grapes: 'Cabernet sauvignon', color: 'rouge' }).includes('buis')); assert.ok(R.usual({ grapes: 'Sauvignon', color: 'blanc' }).includes('buis'));
+  assert.deepEqual(R.count([{ aromas: ['cerise', 'cuir'] }, { aromas: ['cerise'] }, {}]).map((x) => [x.name, x.n]), [['Cerise', 2], ['Cuir', 1]]);
+  const s = L.cleanState({ wines: [], history: [{ type: 'out', reason: 'bue', aromas: ['cerise', 'cerise', 3, 'A!'], moment: 'Chez Paul', photo: 5 }] }); assert.deepEqual([s.history[0].aromas, s.history[0].moment, s.history[0].photo], [['cerise'], 'Chez Paul', 5]);
+});

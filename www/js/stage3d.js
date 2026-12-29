@@ -83,9 +83,24 @@ export const contactTexture = () => canvas(128, 128, (g) => { const f = g.create
 
 // Images communes, chargées une fois : la vraie cave qui se reflète dans le verre et le bois (Poly Haven, CC0).
 const shots = {};
-export async function prepare() {
+let poke = () => {}; // redessine la scène ouverte quand une image arrive en retard
+// Tes vraies étiquettes, recadrées dans tes photos. list : [{ id, at, small(), full() }]
+const real = new Map();
+export async function realLabels(list) {
+  const keep = new Map(list.map((x) => [x.id, x.at])); for (const [id, x] of real) if (keep.get(id) !== x.at) real.delete(id);
+  await Promise.all(list.filter((x) => !real.has(x.id)).map(async (x) => { const t = await x.small().catch(() => null), got = {}; for (const side of ['recto', 'verso']) if (t?.[side]) { const i = new Image(); i.src = t[side]; try { await i.decode(); got[side] = i; } catch { /* étiquette dessinée à la place */ } } real.set(x.id, { at: x.at, full: x.full, ...got }); }));
+}
+// Posée entière sur la bouteille, à ses vraies proportions ; ce qui dépasse reste transparent.
+function realTexture(r, k, side = 'recto') {
+  const W = Math.round(512 * k), H = Math.round(560 * k), put = (g, i) => { const s = Math.min(W / i.width, H / i.height) * (side === 'verso' ? 0.86 : 1), w = i.width * s, h = i.height * s; g.clearRect(0, 0, W, H); g.imageSmoothingQuality = 'high'; g.save(); g.beginPath(); g.roundRect((W - w) / 2 + 1, (H - h) / 2 + 1, w - 2, h - 2, W * 0.012); g.clip(); g.drawImage(i, (W - w) / 2, (H - h) / 2, w, h); g.restore(); };
+  let g0; const t = canvas(W, H, (g) => { g0 = g; put(g, r[side]); }); t.anisotropy = 8;
+  if (k > 0.7) r.full(side).then(async (src) => { if (!src) return; const i = new Image(); i.src = src; await i.decode(); put(g0, i); t.needsUpdate = true; poke(); }).catch(() => {});
+  return t;
+}
+export async function prepare({ empty = false } = {}) {
   const get = (src) => new Promise((ok) => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => ok(null); i.src = src; });
   if (!shots.skins) { const all = await Promise.all(KINDS.map((k) => get(`img/bottles/${k}.webp`))); shots.skins = Object.fromEntries(KINDS.map((k, i) => [k, all[i]])); }
+  if (empty && !shots.empty) { const all = await Promise.all(KINDS.map((k) => get(`img/bottles/e-${k}.webp`))); shots.empty = Object.fromEntries(KINDS.map((k, i) => [k, all[i]])); }
   if (!shots.wood) [shots.env, shots.wood, shots.rough] = await Promise.all(['img/env.webp', 'img/wood.webp', 'img/wood-r.webp'].map(get));
 }
 const photo = (img, srgb, rx, ry) => { const t = new T.Texture(img); t.colorSpace = srgb ? T.SRGBColorSpace : T.NoColorSpace; t.wrapS = t.wrapT = T.RepeatWrapping; t.repeat.set(rx, ry); t.anisotropy = 8; t.needsUpdate = true; return t; };
@@ -112,15 +127,18 @@ export function environment(renderer) {
 // Bouteilles et étiquettes. up : bouteilles debout (étiquette à l'endroit), sinon couchées goulot vers nous.
 // Profils (rayon, hauteur) : les mêmes que ceux des bouteilles calculées dans Blender, dont l'image habille la forme.
 export const SHAPES = {"bordeaux":{"glass":[[0.0,0.2],[0.1,0.18],[0.19,0.1],[0.25,0.03],[0.3,0.004],[0.33,0.004],[0.358,0.022],[0.375,0.07],[0.375,0.1],[0.375,0.4],[0.375,0.7],[0.375,0.7484],[0.375,0.7969],[0.375,0.8453],[0.375,0.8938],[0.375,0.9422],[0.375,0.9907],[0.375,1.0391],[0.375,1.0876],[0.375,1.136],[0.375,1.1844],[0.375,1.2329],[0.375,1.2813],[0.375,1.3298],[0.375,1.3782],[0.375,1.4267],[0.375,1.4751],[0.375,1.5236],[0.375,1.572],[0.375,1.6204],[0.375,1.6689],[0.375,1.7173],[0.375,1.7658],[0.3748,1.8142],[0.3718,1.8627],[0.3665,1.9111],[0.3543,1.9596],[0.3358,2.008],[0.3056,2.0564],[0.2663,2.1049],[0.2292,2.1533],[0.1931,2.2018],[0.1743,2.2502],[0.1632,2.2987],[0.1558,2.3471],[0.1522,2.3956],[0.15,2.444],[0.1484,2.4924],[0.1472,2.5409],[0.1462,2.5893],[0.1453,2.6378],[0.1444,2.6862],[0.1435,2.7347],[0.1429,2.7831],[0.1423,2.8316],[0.142,2.88],[0.142,2.9],[0.15999999999999998,2.905],[0.15999999999999998,2.97],[0.148,2.985],[0.13199999999999998,3.0]],"foil":[[0.1794,2.3],[0.1809,2.303],[0.1727,2.312],[0.1661,2.3491],[0.1603,2.3861],[0.1591,2.4232],[0.1579,2.4603],[0.1568,2.4973],[0.1556,2.5344],[0.1544,2.5715],[0.1534,2.6085],[0.1528,2.6456],[0.1523,2.6827],[0.1518,2.7197],[0.1513,2.7568],[0.1507,2.7939],[0.1502,2.8309],[0.1497,2.868],[0.158,2.876],[0.1665,2.884],[0.17,2.896],[0.1705,2.93],[0.17,2.962],[0.1665,2.974],[0.1615,2.98],[0.161,2.99],[0.1605,3.004],[0.157,3.017],[0.15,3.025],[0.138,3.029],[0.08,3.03],[0.0,3.03]]},"bourgogne":{"glass":[[0.0,0.2],[0.1,0.18],[0.19,0.1],[0.25,0.03],[0.3,0.004],[0.33,0.004],[0.358,0.022],[0.375,0.07],[0.375,0.1],[0.375,0.4],[0.375,0.7],[0.375,0.7484],[0.375,0.7969],[0.375,0.8453],[0.375,0.8938],[0.375,0.9422],[0.375,0.9907],[0.375,1.0391],[0.375,1.0876],[0.375,1.136],[0.375,1.1844],[0.375,1.2329],[0.375,1.2813],[0.375,1.3298],[0.3748,1.3782],[0.3724,1.4267],[0.3683,1.4751],[0.3635,1.5236],[0.3563,1.572],[0.3471,1.6204],[0.3368,1.6689],[0.3261,1.7173],[0.3136,1.7658],[0.2998,1.8142],[0.2856,1.8627],[0.2719,1.9111],[0.2582,1.9596],[0.2443,2.008],[0.2309,2.0564],[0.2185,2.1049],[0.2074,2.1533],[0.1966,2.2018],[0.1866,2.2502],[0.178,2.2987],[0.1711,2.3471],[0.1653,2.3956],[0.1601,2.444],[0.1556,2.4924],[0.152,2.5409],[0.1496,2.5893],[0.1476,2.6378],[0.1458,2.6862],[0.1443,2.7347],[0.1431,2.7831],[0.1423,2.8316],[0.142,2.88],[0.142,2.9],[0.15999999999999998,2.905],[0.15999999999999998,2.97],[0.148,2.985],[0.13199999999999998,3.0]],"foil":[[0.1918,2.3],[0.1933,2.303],[0.185,2.312],[0.1787,2.3491],[0.1753,2.3861],[0.1719,2.4232],[0.1685,2.4603],[0.1651,2.4973],[0.1617,2.5344],[0.1583,2.5715],[0.1567,2.6085],[0.1558,2.6456],[0.1548,2.6827],[0.1538,2.7197],[0.1528,2.7568],[0.1518,2.7939],[0.1508,2.8309],[0.1498,2.868],[0.158,2.876],[0.1665,2.884],[0.17,2.896],[0.1705,2.93],[0.17,2.962],[0.1665,2.974],[0.1615,2.98],[0.161,2.99],[0.1605,3.004],[0.157,3.017],[0.15,3.025],[0.138,3.029],[0.08,3.03],[0.0,3.03]]},"flute":{"glass":[[0.0,0.2],[0.09066666666666667,0.18],[0.17226666666666668,0.1],[0.22666666666666668,0.03],[0.272,0.004],[0.2992,0.004],[0.3245866666666667,0.022],[0.34,0.07],[0.34,0.1],[0.34,0.4],[0.34,0.7],[0.34,0.7484],[0.34,0.7969],[0.34,0.8453],[0.34,0.8938],[0.34,0.9422],[0.3399,0.9907],[0.3398,1.0391],[0.3397,1.0876],[0.3395,1.136],[0.3393,1.1844],[0.3391,1.2329],[0.3388,1.2813],[0.3384,1.3298],[0.338,1.3782],[0.3366,1.4267],[0.3336,1.4751],[0.3294,1.5236],[0.3247,1.572],[0.3199,1.6204],[0.3141,1.6689],[0.3073,1.7173],[0.2999,1.7658],[0.2921,1.8142],[0.2843,1.8627],[0.2757,1.9111],[0.2666,1.9596],[0.2573,2.008],[0.248,2.0564],[0.2391,2.1049],[0.2303,2.1533],[0.2215,2.2018],[0.2128,2.2502],[0.2045,2.2987],[0.1969,2.3471],[0.19,2.3956],[0.1833,2.444],[0.1771,2.4924],[0.1713,2.5409],[0.166,2.5893],[0.1613,2.6378],[0.157,2.6862],[0.1529,2.7347],[0.1492,2.7831],[0.1459,2.8316],[0.143,2.88],[0.143,2.9],[0.16099999999999998,2.905],[0.16099999999999998,2.97],[0.149,2.985],[0.13299999999999998,3.0]],"foil":[[0.2174,2.3],[0.2189,2.303],[0.2108,2.312],[0.2044,2.3491],[0.1993,2.3861],[0.1947,2.4232],[0.1902,2.4603],[0.1856,2.4973],[0.181,2.5344],[0.1765,2.5715],[0.1719,2.6085],[0.1685,2.6456],[0.1657,2.6827],[0.1628,2.7197],[0.16,2.7568],[0.1571,2.7939],[0.1543,2.8309],[0.1514,2.868],[0.158,2.876],[0.1665,2.884],[0.17,2.896],[0.1705,2.93],[0.17,2.962],[0.1665,2.974],[0.1615,2.98],[0.161,2.99],[0.1605,3.004],[0.157,3.017],[0.15,3.025],[0.138,3.029],[0.08,3.03],[0.0,3.03]]},"champenoise":{"glass":[[0.0,0.2],[0.1,0.18],[0.19,0.1],[0.25,0.03],[0.3,0.004],[0.33,0.004],[0.358,0.022],[0.375,0.07],[0.375,0.1],[0.375,0.4],[0.375,0.7],[0.375,0.7484],[0.375,0.7969],[0.375,0.8453],[0.375,0.8938],[0.375,0.9422],[0.375,0.9907],[0.375,1.0391],[0.375,1.0876],[0.375,1.136],[0.375,1.1844],[0.375,1.2329],[0.375,1.2813],[0.3736,1.3298],[0.3704,1.3782],[0.3661,1.4267],[0.3615,1.4751],[0.3555,1.5236],[0.3481,1.572],[0.3398,1.6204],[0.3309,1.6689],[0.3216,1.7173],[0.3109,1.7658],[0.299,1.8142],[0.2866,1.8627],[0.2743,1.9111],[0.2628,1.9596],[0.2514,2.008],[0.24,2.0564],[0.2289,2.1049],[0.2187,2.1533],[0.2097,2.2018],[0.2016,2.2502],[0.194,2.2987],[0.1871,2.3471],[0.1809,2.3956],[0.1756,2.444],[0.171,2.4924],[0.1668,2.5409],[0.1632,2.5893],[0.1601,2.6378],[0.1577,2.6862],[0.1558,2.7347],[0.1541,2.7831],[0.1528,2.8316],[0.152,2.88],[0.152,2.9],[0.16999999999999998,2.905],[0.16999999999999998,2.97],[0.158,2.985],[0.142,3.0]],"foil":[[0.2797,1.92],[0.2717,1.9442],[0.265,1.9685],[0.26,1.9927],[0.2564,2.017],[0.2532,2.0412],[0.2494,2.0655],[0.2441,2.0897],[0.2372,2.1139],[0.2297,2.1382],[0.2226,2.1624],[0.217,2.1867],[0.2138,2.2109],[0.2126,2.2352],[0.2111,2.2594],[0.2083,2.2836],[0.2039,2.3079],[0.1984,2.3321],[0.193,2.3564],[0.1887,2.3806],[0.1861,2.4048],[0.1846,2.4291],[0.1836,2.4533],[0.1829,2.4776],[0.1807,2.5018],[0.1771,2.5261],[0.1731,2.5503],[0.1699,2.5745],[0.1683,2.5988],[0.1681,2.623],[0.1685,2.6473],[0.1683,2.6715],[0.1674,2.6958],[0.1652,2.72],[0.176,2.74],[0.198,2.78],[0.204,2.84],[0.204,2.95],[0.196,3.03],[0.165,3.075],[0.09,3.09],[0.0,3.09]]}};
+// Une bouteille bue : même verre, sans bouchon, avec ce qui reste de la capsule (mêmes mesures que tools/bouteilles/vides.json).
+const LIP = [[0.147, 2.74], [0.15, 2.758], [0.165, 2.772], [0.169, 2.79], [0.169, 2.86], [0.164, 2.882], [0.151, 2.892], [0.149, 2.93], [0.143, 2.945]];
+const EMPTY = Object.fromEntries(Object.entries(SHAPES).map(([k, s]) => { const foil = s.foil.filter((p) => p[1] < (k === 'champenoise' ? 2.42 : 2.7)), [r, y] = foil.at(-1); return [k, { glass: [...s.glass.filter((p) => p[1] < 2.7), ...LIP], foil: [...foil, [r - 0.006, y + 0.004]] }]; }));
 const ETIQ = { bordeaux: [R, 0.98, 1.02], bourgogne: [R, 0.74, 1.0], flute: [0.34, 0.76, 1.02], champenoise: [R, 0.7, 0.96] }; // étiquette : rayon, hauteur de son centre, taille
-export function bottleKit(colors, up = false) {
+export function bottleKit(colors, up = false, rest = up ? 0.75 : 0.4) {
   const textures = [], skins = {}, forms = {};
   // Une bouteille est ronde : son image ne change pas quand elle tourne. On lit donc le rendu photo selon l'angle entre
   // la surface et l'œil, la lumière de la scène l'éclaire plus ou moins, et l'étiquette tourne par-dessus.
   // held : bouteille réservée, sa capsule devient violette.
-  const skin = (kind, held) => {
-    const id = kind + (held ? '+' : ''); if (skins[id]) return skins[id];
-    const map = new T.Texture(shots.skins?.[kind] || undefined); map.colorSpace = T.SRGBColorSpace; map.anisotropy = 8; map.needsUpdate = !!shots.skins?.[kind]; textures.push(map);
+  const skin = (kind, held, empty) => {
+    const pics = empty ? shots.empty : shots.skins, id = kind + (held ? '+' : '') + (empty ? '-' : ''); if (skins[id]) return skins[id];
+    const map = new T.Texture(pics?.[kind] || undefined); map.colorSpace = T.SRGBColorSpace; map.anisotropy = 8; map.needsUpdate = !!pics?.[kind]; textures.push(map);
     const m = new T.MeshPhysicalMaterial({ color: 0xffffff, roughness: 0.16, metalness: 0, ior: 1.5, envMapIntensity: 0.7 });
     m.onBeforeCompile = (s) => {
       s.uniforms.skin = { value: map }; s.uniforms.cap = { value: held ? SHAPES[kind.split('-')[1]].foil[0][1] : 99 };
@@ -141,16 +159,16 @@ export function bottleKit(colors, up = false) {
     return (skins[id] = m);
   };
   const lathe = (pts, seg = 56) => new T.LatheGeometry(pts.map((p) => new T.Vector2(...p)), seg);
-  const form = (name) => {
-    if (forms[name]) return forms[name];
+  const form = (name, empty) => {
+    const id = name + (empty ? '-' : ''), shape = (empty ? EMPTY : SHAPES)[name]; if (forms[id]) return forms[id];
     const [r, y, h] = ETIQ[name], labelUp = new T.CylinderGeometry(r + 0.004, r + 0.004, h, 40, 1, true, Math.PI - 1.2, 2.4), labelDown = labelUp.clone(); // couchée, goulot vers nous : l'étiquette est retournée pour rester lisible
     const uv = labelDown.attributes.uv; for (let i = 0; i < uv.count; i++) uv.setXY(i, 1 - uv.getX(i), 1 - uv.getY(i));
     // verre et capsule ne font qu'une forme : deux fois moins de travail pour le téléphone
-    const parts = [lathe(SHAPES[name].glass), lathe(SHAPES[name].foil, 44)], whole = new T.BufferGeometry(), n0 = parts[0].attributes.position.count;
+    const parts = [lathe(shape.glass), lathe(shape.foil, 44)], whole = new T.BufferGeometry(), n0 = parts[0].attributes.position.count;
     for (const k of ['position', 'normal', 'uv']) whole.setAttribute(k, new T.Float32BufferAttribute(parts.flatMap((p) => [...p.attributes[k].array]), parts[0].attributes[k].itemSize));
     whole.setIndex([...parts[0].index.array, ...[...parts[1].index.array].map((i) => i + n0)]); parts.forEach((p) => p.dispose());
-    const top = new T.CircleGeometry(name === 'champenoise' ? 0.13 : 0.146, 32); top.rotateX(-Math.PI / 2); top.translate(0, SHAPES[name].foil.at(-1)[1] + 0.0015, 0);
-    return (forms[name] = { whole, top, labelUp, labelDown, y });
+    const top = new T.CircleGeometry(empty ? 0.132 : name === 'champenoise' ? 0.13 : 0.146, 32); top.rotateX(-Math.PI / 2); top.translate(0, empty ? 2.94 : shape.foil.at(-1)[1] + 0.0015, 0);
+    return (forms[id] = { whole, top, labelUp, labelDown, y });
   };
   // Le dessus de la capsule : un disque estampé, celui qu'on voit quand la bouteille est couchée.
   const tops = {};
@@ -168,10 +186,14 @@ export function bottleKit(colors, up = false) {
     return (tops[id] = new T.MeshStandardMaterial({ map, bumpMap: bump, bumpScale: 1.5, emissive: held ? 0x3a1ca0 : 0, metalness: held ? 0.2 : 0.55, roughness: 0.36, envMapIntensity: 1.4 }));
   };
   const box = new T.BoxGeometry(1, 1, 1);
-  const labels = new Map(), REST = up ? 0.75 : 0.4;
+  const labels = new Map(), REST = rest, hole = new T.MeshBasicMaterial({ color: 0x120a07 });
   // en rayon, une petite étiquette suffit ; la grande n'est dessinée que pour la bouteille en main
   const labelMat = (w, k = REST) => {
     const id = w.id + k;
+    if (k === 1) sharpen(w);
+    if (!labels.has(id) && real.get(w.id)?.recto) {
+      const map = realTexture(real.get(w.id), k); textures.push(map); labels.set(id, new T.MeshStandardMaterial({ map, alphaTest: 0.5, roughness: 0.62, metalness: 0, envMapIntensity: 0.9 }));
+    }
     if (!labels.has(id)) {
       const c = colors[w.color] === '#d9b843' ? '#7a5a10' : w.color === 'rouge' ? '#6d1026' : '#4a3a20', map = labelTexture(w, c, k), shine = labelShine(w, c, k > 0.5 ? k : 0.3); map.anisotropy = 8; textures.push(map, shine);
       labels.set(id, new T.MeshStandardMaterial({ map, roughness: 1, roughnessMap: shine, metalness: 1, metalnessMap: shine, bumpMap: k > 0.5 ? map : null, bumpScale: 0.5, envMapIntensity: 1.1 }));
@@ -179,14 +201,21 @@ export function bottleKit(colors, up = false) {
     return labels.get(id);
   };
   const mesh = (g, m, parent, x = 0, y = 0, z = 0, sx = 1, sy = 1, sz = 1, shadow = true) => { const o = new T.Mesh(g, m); o.position.set(x, y, z); o.scale.set(sx, sy, sz); o.castShadow = o.receiveShadow = shadow; parent.add(o); return o; };
-  function makeBottle(w, held = false) {
-    const g = new T.Group(), kind = bottleKind(w), m = skin(kind, held), f = form(kind.split('-')[1]);
-    mesh(f.whole, m, g); mesh(f.top, topMat(kind, held), g, 0, 0, 0, 1, 1, 1, false);
+  // le verso, seulement quand il a été photographié ; il devient net quand la bouteille est en main
+  const versos = new Map();
+  const versoMat = (w) => { if (!versos.has(w.id)) { const map = realTexture(real.get(w.id), Math.min(0.5, REST), 'verso'); textures.push(map); versos.set(w.id, new T.MeshStandardMaterial({ map, alphaTest: 0.5, roughness: 0.62, metalness: 0, envMapIntensity: 0.9 })); } return versos.get(w.id); };
+  function sharpen(w) { const m = real.get(w.id)?.verso && versoMat(w); if (!m || m.userData.sharp) return; m.userData.sharp = true; m.map.dispose(); m.map = realTexture(real.get(w.id), 1, 'verso'); textures.push(m.map); }
+  // rend la mémoire d'une étiquette qu'on ne voit plus ; elle se recharge toute seule si on y revient
+  const forget = (w) => { for (const k of [REST, 1]) { const m = labels.get(w.id + k); if (m) { m.map?.dispose(); m.roughnessMap?.dispose(); m.dispose(); } } };
+  function makeBottle(w, held = false, empty = false) {
+    const g = new T.Group(), kind = bottleKind(w), m = skin(kind, held, empty), f = form(kind.split('-')[1], empty);
+    mesh(f.whole, m, g); mesh(f.top, empty ? hole : topMat(kind, held), g, 0, 0, 0, 1, 1, 1, false);
     const k = Math.min({ 37.5: 0.8, 50: 0.88, 150: 1.26, 300: 1.4, 600: 1.4 }[w.size] || 1, up ? 1.4 : 1.1); g.scale.setScalar(k); // couchées côte à côte, les grandes n'ont pas plus de place
     g.userData = { wine: w, k, form: f, label: mesh(up ? f.labelUp : f.labelDown, labelMat(w), g, 0, f.y, 0) };
+    if (real.get(w.id)?.verso) mesh(f.labelUp, versoMat(w), g, 0, f.y, 0).rotation.y = Math.PI;
     return g;
   }
-  return { makeBottle, labelMat, mesh, box, textures };
+  return { makeBottle, labelMat, forget, mesh, box, textures };
 }
 
 export const ease = (t) => (t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2);
@@ -207,6 +236,7 @@ export function stage({ root, reduced, fov = 34, onFrame, onSize }) {
     if (tweens.size || more) draw();
   };
   function draw() { if (!raf && !dead) raf = requestAnimationFrame(frame); }
+  poke = draw;
   const tween = (ms, fn, { wait = 0, curve = ease } = {}) => new Promise((done) => { tweens.add({ ms: reduced ? 0 : ms, wait: reduced ? 0 : wait, ease: curve, fn, done }); draw(); });
   const fit = (w, h) => { const v = Math.tan((cam.fov * Math.PI) / 360); return Math.max(h / (2 * v), w / (2 * v * cam.aspect)); };
   const size = () => {
