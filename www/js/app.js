@@ -56,6 +56,22 @@ const shelfOptions = (cellar, value) => {
   return `<option value="">À ranger</option>${list.map((s) => `<option value="${esc(s)}"${s === value ? ' selected' : ''}>${esc(L.shelfName(s))}</option>`).join('')}`;
 };
 const shelfSelect = (attr, cellar, value) => `<select ${attr} data-shelf>${shelfOptions(cellar, value || '')}</select>`;
+// Champ manquant ou mal rempli : on l'amène au milieu de l'écran, encadré, avec un message clair (la bulle du navigateur se perdait sous le titre).
+document.addEventListener('invalid', (e) => {
+  e.preventDefault();
+  const el = e.target, form = el.form;
+  if ($('.bad', form)) return; // un seul à la fois, le premier
+  const label = $('span, small', el.closest('.field, label') || el)?.textContent || el.getAttribute('aria-label') || 'Ce champ';
+  const msg = document.createElement('p');
+  msg.className = 'bad'; msg.setAttribute('role', 'alert');
+  msg.textContent = el.validity.valueMissing ? `Il manque : ${label}` : `${label} : ${el.title || 'valeur à corriger'}`;
+  const box = el.closest('.stepper, .two') || el;
+  box.after(msg); el.setAttribute('aria-invalid', 'true');
+  el.focus({ preventScroll: true }); msg.scrollIntoView({ block: 'center' });
+  const clear = () => { msg.remove(); el.removeAttribute('aria-invalid'); };
+  el.addEventListener('input', clear, { once: true });
+  setTimeout(() => form.addEventListener('click', (ev) => { if (ev.target.closest('button:not([type=button])')) clear(); }, { once: true, capture: true }));
+}, true);
 // Chaque cave a ses clayettes : en changeant de cave, on propose les siennes.
 document.addEventListener('change', (e) => {
   const s = e.target;
@@ -307,7 +323,7 @@ function openEdit(id, ask = false) {
     <div class="photo-edit"><div class="hero" id="pv"${w.photo ? ` data-photo="${w.id}" data-full="1"` : ''}></div>
       <div class="actions"><label class="btn">Photographier<input type="file" accept="image/*" capture="environment" hidden></label><label class="btn">Choisir une photo<input type="file" accept="image/*" hidden></label><button type="button" class="btn danger-txt" id="rmPhoto"${w.photo ? '' : ' hidden'}>Retirer</button></div></div>
     <section class="ai" id="ai" aria-live="polite"></section>
-    <label class="field"><span>Nom du vin</span><input name="name" required maxlength="120" autocomplete="off" value="${esc(w.name)}" placeholder="Ex. Côte-Rôtie"></label>
+    <label class="field"><span>Nom du vin</span><em class="must">obligatoire</em><input name="name" required maxlength="120" autocomplete="off" value="${esc(w.name)}" placeholder="Ex. Côte-Rôtie"></label>
     <fieldset class="chips"><legend>Couleur</legend>${Object.entries(L.COLORS).map(([k, c]) => `<label data-color="${k}"><input type="radio" name="color" value="${k}"${w.color === k ? ' checked' : ''}><span><i></i>${c.label}</span></label>`).join('')}</fieldset>
     <div class="two"><label class="field"><span>Millésime</span><input name="vintage" inputmode="numeric" pattern="(18|19|20|21)[0-9]{2}" title="Une année, par exemple 2019" maxlength="4" value="${esc(w.vintage)}" placeholder="2019"></label>
       <label class="field"><span>Prix payé (€)</span><input name="price" inputmode="decimal" pattern="[0-9\\s]+([.,][0-9]{1,2})?" title="Un prix, par exemple 12,50" maxlength="12" value="${esc(w.price ?? '').replace('.', ',')}" placeholder="12,50"></label></div><p class="hint" id="guess"></p>
@@ -388,6 +404,7 @@ function openEdit(id, ask = false) {
       const typed = (n) => (f.elements[n].value !== filled[n] ? f.elements[n].value.trim() : '');
       const r = await AI.identify({ photos, signal: run.signal, known: { nom: typed('name'), domaine: typed('producer'), millésime: typed('vintage'), région: typed('region'), couleur: colorTouched ? L.COLORS[f.color.value].label : '' } });
       if (!d.isConnected) return;
+      if (!r.name) r.name = r.producer; // une fiche a toujours un nom
       for (const k of ['name', 'producer', 'region', 'grapes', 'description', 'food', 'aging', 'serving']) fill(k, r[k]);
       fill('vintage', L.parseYear(r.vintage));
       // la période va par deux : on ne mélange pas une année tapée et une année proposée

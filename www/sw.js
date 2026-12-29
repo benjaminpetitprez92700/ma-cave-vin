@@ -1,5 +1,5 @@
 // Mode hors-ligne pour la version navigateur (l'appli native embarque déjà ses fichiers).
-const CACHE = 'macave-v4';
+const CACHE = 'macave-v5';
 const FILES = ['./', 'index.html', 'css/style.css', 'js/app.js', 'js/logic.js', 'js/store.js', 'js/ai.js', 'js/intro.js', 'js/cave3d.js', 'vendor/three.module.min.js', 'img/cave.jpg', 'img/rouge.webp', 'img/blanc.webp', 'img/rose.webp', 'img/bulles.webp', 'img/moelleux.webp', 'img/autre.webp', 'vendor/anthropic-sdk.js', 'icon.svg', 'icon-192.png', 'icon-512.png',
   'manifest.webmanifest', 'fonts/young-serif-latin-400-normal.woff2'];
 self.addEventListener('install', (e) => { self.skipWaiting(); e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES))); });
