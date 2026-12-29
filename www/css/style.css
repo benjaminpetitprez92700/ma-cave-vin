@@ -313,3 +313,13 @@ label:has(> [data-none]) { display: none; } .panel .models { margin-bottom: 8px;
 .pin::after { content: ''; position: absolute; inset: -7px; } .maptag { position: absolute; left: 0; top: 0; padding: 3px 9px; border-radius: 9px; background: rgb(24 8 9 / .82); color: #fdeed8; font-size: 13px; font-weight: 600; white-space: nowrap; }
 .pill.go { background: #a3213f !important; } .pill.small { padding-block: 8px; } .c3d .pill[aria-pressed=true] { background: #fdeed8; color: #2a0f14; } .c3d-card .why { margin-top: 5px; font-size: 15px; }
 .c3d .pill[aria-pressed=true] b { color: #2a0f14; }
+/* réservations, goûts, restaurant, recherche lumineuse */
+.badge.hold { background: #e3ddf6; color: #41307d; } .dot.hold { background: #7a63c9; } .badge.fit { background: #fbdbe4; color: #7d1436; }
+@media (prefers-color-scheme: dark) { .badge.hold { background: #392f63; color: #d6ccff; } .badge.fit { background: #57182f; color: #ffc6d6; } }
+.holds li { align-items: center; gap: 10px; } .holds small { display: block; color: var(--ink-2); }
+.duo { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 14px; } .duo .btn { gap: 8px; background: var(--card); padding-inline: 10px; line-height: 1.2; } .duo svg { width: 22px; flex: none; color: var(--accent); }
+.tagset { margin-top: 12px; } .tagset legend { margin-bottom: 7px; }
+.shots { display: flex; flex-wrap: wrap; gap: 8px; } .shots button { position: relative; } .shots img { width: 76px; height: 100px; object-fit: cover; border-radius: 10px; display: block; } .shots svg { position: absolute; right: 4px; top: 4px; width: 24px; padding: 4px; border-radius: 50%; background: rgb(0 0 0 / .6); color: #fff; }
+.picks h3 { margin: 0; } details.panel { margin-bottom: 10px; } summary { min-height: 32px; cursor: pointer; font-weight: 600; }
+.pill svg { width: 17px; }
+.c3d .badge { color: #2a1a20; background: #ece3ea; } .c3d .badge.pret { background: #d5ecd6; color: #164a20; } .c3d .badge.vite { background: #ffe2b8; color: #5a3500; } .c3d .badge.depasse { background: #ffd5d0; color: #7a1710; } .c3d .badge.hold { background: #e3ddf6; color: #41307d; } .c3d .badge.fit { background: #fbdbe4; color: #7d1436; }

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import * as L from '../www/js/logic.js';
 import * as G from '../www/js/geo.js';
+import * as T from '../www/js/taste.js';
 import * as D from '../www/js/dash.js';
 
 const wine = (o = {}) => L.cleanWine({ name: 'Test', color: 'rouge', vintage: 2018, ...o });
@@ -156,4 +157,30 @@ test('surprise : une bouteille prête, jamais deux fois la même', () => {
   for (let i = 0; i < 20; i++) { const s = L.surprise(all, { not: 'a' }); assert.equal(s.wine.id, 'b'); assert.equal(s.ring[s.index], s.wine); assert.equal(s.early, false); }
   assert.equal(L.surprise(all, { color: 'rose' }), null);
   assert.equal(L.surprise([all[2]]).early, true); assert.equal(L.surprise([]), null);
+});
+test('réserver, sortir une réservée, annuler', () => {
+  const w = wine({ id: 'a', places: [{ rack: 'Cave cuisine', shelf: '1', qty: 3 }] }), s = L.cleanState(cave(w)), x = s.wines[0];
+  const h = L.addHold(x, { label: 'Noël', qty: 2, date: '2030-12-24' });
+  assert.deepEqual([L.held(x), L.free(x)], [2, 1]); assert.equal(L.addHold(x, { label: 'Trop', qty: 5 }).qty, 1); assert.equal(L.addHold(x, { label: 'Plus rien', qty: 1 }), null);
+  assert.equal(L.surprise(s.wines), null);
+  assert.deepEqual(L.cleanState(JSON.parse(JSON.stringify(s))), s);
+  const e = L.takeBottles(s, 'a', 0, 2, { holdId: h.id }); assert.deepEqual([e.qty, e.hold, L.qty(x), L.promised(x)], [2, 'Noël', 1, 1]); assert.equal('holdId' in e, false);
+  L.undo(s, e.id); assert.deepEqual([L.qty(x), L.promised(x), x.holds[0].label, x.holds[0].qty], [3, 3, 'Noël', 2]);
+  L.takeBottles(s, 'a', 0, 2); assert.deepEqual([L.held(x), L.promised(x), L.free(x)], [1, 3, 0]);
+});
+test('formats : 75 cl par défaut, les vieilles fiches aussi', () => {
+  assert.deepEqual([wine().size, wine({ size: '150' }).size, wine({ size: 42 }).size, wine({ size: 37.5 }).size], [75, 150, 75, 37.5]);
+  assert.equal(L.sizeName(wine()), ''); assert.equal(L.sizeName(wine({ size: 150 })), 'Magnum');
+  assert.equal(L.search([wine({ size: 150, places: [{ qty: 1 }] })], { q: 'magnum' }).length, 1);
+});
+test('goûts : appris des notes, sans avis pas de score', () => {
+  const w = [wine({ id: 'r', region: 'Rhône', grapes: 'Syrah', places: [{ qty: 2 }] }), wine({ id: 'b', color: 'blanc', region: 'Alsace', grapes: 'Riesling', places: [{ qty: 2 }] }), wine({ id: 'n', region: 'Rhône', grapes: 'Syrah, viognier', places: [{ qty: 1 }] }), wine({ id: 'm', color: 'blanc', region: 'Alsace', places: [{ qty: 1 }] }), wine({ id: 'z', color: 'bulles', places: [{ qty: 1 }] })];
+  const h = (wineId, rating, o) => ({ wineId, type: 'out', reason: 'bue', rating, color: wineId === 'r' ? 'rouge' : 'blanc', date: '2026-01-01', ...o });
+  const s = L.cleanState({ wines: w, history: [h('r', 5, { tags: ['fruite', 'fruite', '<x>'], note: 'Super' }), h('r', 5), h('b', 1, { tags: ['acide'] })], tastes: 'Pas trop de bois' });
+  assert.deepEqual(s.history[0].tags, ['fruite']);
+  const m = (id) => T.match(s, s.wines.find((x) => x.id === id));
+  assert.ok(m('n') > 70 && m('m') < 50 && m('n') <= 99, `${m('n')} ${m('m')}`); assert.equal(m('z'), null);
+  assert.equal(T.match({ ...s, history: [] }, w[0]), null);
+  const t = T.summary(s); for (const x of ['Pas trop de bois', 'fruité', 'trop acide', 'Super', 'Rhône 5.0/5']) assert.ok(t.includes(x), x);
+  assert.equal(T.summary(L.emptyState()), '');
 });

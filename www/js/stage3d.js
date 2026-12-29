@@ -163,7 +163,8 @@ export function bottleKit(colors, up = false) {
   function makeBottle(w) {
     const g = new T.Group(), m = bottleMats[w.color] || bottleMats.autre, champ = w.color === 'bulles';
     mesh(champ ? flute : bordeaux, m.glass, g); mesh(champ ? foilB : foilG, m.foil, g);
-    g.userData = { wine: w, label: mesh(up ? labelG : labelDown, labelMat(w), g, 0, champ ? 0.86 : 0.98, 0) };
+    const k = Math.min({ 37.5: 0.8, 50: 0.88, 150: 1.26, 300: 1.4, 600: 1.4 }[w.size] || 1, up ? 1.4 : 1.1); g.scale.setScalar(k); // couchées côte à côte, les grandes n'ont pas plus de place
+    g.userData = { wine: w, k, label: mesh(up ? labelG : labelDown, labelMat(w), g, 0, champ ? 0.86 : 0.98, 0) };
     return g;
   }
   return { makeBottle, labelMat, labelG, labelDown, mesh, box, textures };

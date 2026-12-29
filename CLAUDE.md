@@ -40,3 +40,8 @@
   et `surprise3d.js` (« Surprends-moi »). Appeler `prepare()` avant pour charger les images. Reflets et bois : Poly Haven (CC0).
 - Carte : `geo.js` retrouve le vignoble d'un vin, `france.js` est généré (contours IGN Admin Express, Licence ouverte ; fleuves Natural Earth ; relief
   tuiles Terrarium/AWS). Les vignobles suivent les départements : c'est approximatif.
+- Goûts : `www/js/taste.js` (testé) calcule le profil et le score « x % pour toi » avec les étoiles, les avis rapides (`history[].tags`) et les commentaires ;
+  `state.tastes` = ses mots à lui. Rien n'est envoyé à Claude, sauf `summary()` pour un repas ou la carte d'un restaurant (`AI.menu`, conseils gardés dans `state.menus`).
+- Réservations : `wine.holds`. Une bouteille réservée ne sort jamais dans « Surprends-moi » ni dans les conseils (`L.free`), et la sortir demande confirmation.
+- Formats : `wine.size` en cl, une fiche par format (75 par défaut).
+- `cellar.find(id)` (cave3d.js) ouvre la bonne clayette et allume la bouteille cherchée.

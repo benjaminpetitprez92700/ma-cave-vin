@@ -125,7 +125,7 @@ export async function createMap({ root, regions, colors, reduced, onState }) {
     const u = b.userData, on = r ? u.region === r : !!u.home, to = r ? NEAR : HOME, p1 = r ? u.near : u.home, s0 = u.s, s1 = on ? to : 0.0001, p0 = b.position.clone();
     if (!on && s0 < 0.01) { b.visible = false; return null; }
     b.visible = true;
-    return tween(ms, (k) => { u.s = s0 + (s1 - s0) * k; b.scale.setScalar(Math.max(0.0001, u.s)); if (on) b.position.lerpVectors(p0, p1, k); if (k === 1) b.visible = on; }, { wait: r ? 0 : (i % 5) * 30 });
+    return tween(ms, (k) => { u.s = s0 + (s1 - s0) * k; b.scale.setScalar(Math.max(0.0001, u.s * u.k)); if (on) b.position.lerpVectors(p0, p1, k); if (k === 1) b.visible = on; }, { wait: r ? 0 : (i % 5) * 30 });
   }));
   const go = act(async (id) => {
     const r = regions.find((x) => x.id === id); if (!r || (state === 'region' && r === cur) || state === 'bottle') return;
@@ -198,7 +198,7 @@ export async function createMap({ root, regions, colors, reduced, onState }) {
   emit(); pins.hidden = true; S.start();
   busy = true; const end = homeEye(); Object.assign(eye, { ...end, d: end.d * 1.5, az: -0.75, el: 0.5 }); place();
   const spring = (t) => 1 + 2.2 * (t - 1) ** 3 + 1.2 * (t - 1) ** 2;
-  Promise.all([fly(end, 2000), ...bottles.filter((b) => b.userData.home).map((b) => tween(750, (k) => { b.userData.s = HOME * k; b.scale.setScalar(Math.max(0.0001, HOME * k)); }, { wait: 700 + b.userData.region.y * 1.1, curve: spring }))]).then(() => { busy = false; pins.hidden = false; S.draw(); });
+  Promise.all([fly(end, 2000), ...bottles.filter((b) => b.userData.home).map((b) => tween(750, (k) => { b.userData.s = HOME * k; b.scale.setScalar(Math.max(0.0001, HOME * k * b.userData.k)); }, { wait: 700 + b.userData.region.y * 1.1, curve: spring }))]).then(() => { busy = false; pins.hidden = false; S.draw(); });
 
   return { open, take, tour, back() { stop(); return state === 'bottle' ? putBack() : state === 'region' ? home() : null; }, get state() { return state; }, get busy() { return busy; }, get touring() { return !!touring; },
     dispose() { clearTimeout(touring); touring = 0; textures.forEach((t) => S.textures.push(t)); S.dispose(); pins.remove(); tags.remove(); } };

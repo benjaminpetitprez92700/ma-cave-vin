@@ -139,7 +139,8 @@ export function createCellar({ root, cellars, colors, reduced, onState }) {
   const view = (ms, name) => { const [p, l] = VIEWS[name](); return Promise.all([move(ms, cam.position, p), move(ms, look, l)]); };
 
   let state = 'home', cab = -1, shelf = -1, held = null, spin = null, drag = null, busy = false;
-  const emit = () => onState({ state, cab, shelf, cellar: cabs[cab], shelfData: cabs[cab]?.shelves[shelf], wine: held?.userData.wine });
+  let lit = null; // les bouteilles que la recherche éclaire
+  const emit = () => onState({ state, lit: lit?.wine, cab, shelf, cellar: cabs[cab], shelfData: cabs[cab]?.shelves[shelf], wine: held?.userData.wine });
   const act = (fn) => async (...a) => { if (busy || dead) return; busy = true; try { await fn(...a); } finally { busy = false; } };
   const doorAngle = (c, to, ms) => num(ms, c.door.rotation.y, to, (v) => { c.door.rotation.y = v; });
   const glow = (c) => (k) => { c.led.color.set(0xffd9a3).multiplyScalar(0.9 + 1.5 * k); c.lamps.forEach((l) => { l.intensity = 9 + 17 * k; }); };
@@ -172,7 +173,7 @@ export function createCellar({ root, cellars, colors, reduced, onState }) {
     if (state !== 'shelf') return;
     const b = bottle || cabs[cab].shelves[shelf].bottles.find((x) => x.userData.wine.id === wineId);
     if (!b) return;
-    held = b; state = 'bottle'; emit();
+    await unlight(300); held = b; state = 'bottle'; emit();
     b.userData.label.material = labelMat(b.userData.wine, 1);
     scene.attach(b);
     const { p, d, dir } = slot(), a = b.position.clone(), mid = a.clone().add(new T.Vector3(0, 2.4, 0.4)), q0 = b.quaternion.clone();
@@ -203,6 +204,7 @@ export function createCellar({ root, cellars, colors, reduced, onState }) {
   };
   const back = act(async () => {
     if (state === 'bottle') return putBack();
+    await unlight(300);
     if (state === 'shelf' && !cabs[cab].casier) {
       const s = cabs[cab].shelves[shelf]; state = 'open'; shelf = -1; emit();
       return Promise.all([view(1000, 'open'), num(1000, s.g.position.z, 0, (v) => { s.g.position.z = v; }).then(() => s.bottles.forEach((b) => { b.visible = !b.userData.rear; }))]);
@@ -213,6 +215,42 @@ export function createCellar({ root, cellars, colors, reduced, onState }) {
       return Promise.all([c.door && doorAngle(c, 0, 1100), light(c, false, 1100), view(1200, 'home')]);
     }
   });
+
+  /* ----- recherche : tout s'assombrit, la bouteille cherchée s'allume ----- */
+  const haloTex = canvas(128, 128, (g) => { const f = g.createRadialGradient(64, 64, 6, 64, 64, 64); f.addColorStop(0, 'rgba(255,214,140,.95)'); f.addColorStop(0.35, 'rgba(255,180,80,.42)'); f.addColorStop(1, 'rgba(255,150,40,0)'); g.fillStyle = f; g.fillRect(0, 0, 128, 128); }); textures.push(haloTex);
+  const haloMat = new T.SpriteMaterial({ map: haloTex, blending: T.AdditiveBlending, transparent: true, depthWrite: false, depthTest: false });
+  const beam = new T.SpotLight(0xffd79a, 0, 14, 0.5, 0.7, 1.4); scene.add(beam, beam.target);
+  const dim = (k) => { const c = cabs[cab]; scene.environmentIntensity = 0.55 - 0.45 * k; spot.intensity = 900 - 800 * k; if (c) c.lamps.forEach((l) => { l.intensity = 26 * (1 - 0.86 * k); }); beam.intensity = 210 * k; };
+  const unlight = async (ms = 500) => {
+    if (!lit) return;
+    const { halos, bottles, k, down } = lit; lit = null; const y0 = cam.position.y, y1 = look.y;
+    await tween(ms, (t) => { cam.position.y = y0 + down * t; look.y = y1 + down * t; dim(k * (1 - t)); halos.forEach((h) => { h.material.opacity = 0.9 * (1 - t); }); bottles.forEach((b) => { b.position.y = b.userData.home.y + 0.16 * (1 - t); }); });
+    halos.forEach((h) => { h.removeFromParent(); h.material.dispose(); });
+  };
+  const enlighten = async (wineId) => {
+    const s = cabs[cab].shelves[shelf], bottles = s.bottles.filter((b) => b.userData.wine.id === wineId).slice(0, 24); if (!bottles.length) return;
+    const at = new T.Vector3(); bottles.forEach((b) => at.add(b.getWorldPosition(new T.Vector3()))); at.divideScalar(bottles.length);
+    beam.target.position.copy(at); beam.position.copy(at).lerp(cam.position, 0.55).add(new T.Vector3(0, 1.6, 0)); beam.angle = Math.min(0.9, 0.16 + Math.max(...bottles.map((b) => b.getWorldPosition(new T.Vector3()).distanceTo(at))) * 0.14);
+    const halos = bottles.map((b) => { const h = new T.Sprite(haloMat.clone()); h.position.set(0, 1.9, 0); h.scale.setScalar(1.9); h.material.opacity = 0; b.add(h); return h; });
+    lit = { wine: bottles[0].userData.wine, halos, bottles, k: 1, down: Math.max(0, look.y - at.y + (cabs[cab].casier ? 1.6 : 0.5)) }; emit();
+    const y0 = cam.position.y, y1 = look.y, { down } = lit; // on descend pour que le panneau du bas ne la cache pas
+    await tween(800, (t) => { cam.position.y = y0 - down * t; look.y = y1 - down * t; dim(t); halos.forEach((h) => { h.material.opacity = 0.9 * t; }); });
+    await tween(1500, (t) => { const pulse = Math.sin(t * Math.PI * 3) ** 2; halos.forEach((h) => { h.scale.setScalar(1.9 + 0.9 * pulse * (1 - t)); }); bottles.forEach((b) => { b.position.y = b.userData.home.y + 0.16 * t; }); });
+  };
+  // Où est ce vin ? L'endroit où il y en a le plus, ou celui demandé. L'armoire s'ouvre, la clayette sort, la bouteille s'allume.
+  const spots = (id) => cabs.flatMap((c, i) => c.shelves.map((s, j) => ({ cab: i, shelf: j, qty: s.items.find((x) => x.wine.id === id)?.qty || 0 }))).filter((x) => x.qty).sort((a, b) => b.qty - a.qty);
+  const idle = async () => { while (busy && !dead) await new Promise((r) => setTimeout(r, 40)); };
+  let hunt = 0;
+  const find = async (id, to = spots(id)[0]) => {
+    const me = ++hunt, on = () => !dead && me === hunt; if (!to) return false;
+    await idle(); if (!on()) return false;
+    while (state !== 'home' && !(cab === to.cab && ((state === 'shelf' && shelf === to.shelf) || state === 'open')) && on()) { await back(); await idle(); }
+    if (on() && state === 'home') { await openCab(to.cab); await idle(); }
+    if (on() && state === 'open') { await openShelf(to.shelf); await idle(); }
+    if (!on() || state !== 'shelf') return false;
+    await act(async () => { await unlight(250); await enlighten(id); })();
+    return true;
+  };
 
   /* ----- doigts ----- */
   const ray = new T.Raycaster(), el = renderer.domElement;
@@ -252,7 +290,7 @@ export function createCellar({ root, cellars, colors, reduced, onState }) {
   { const p = cam.position.clone(); cam.position.add(new T.Vector3(-3, 1.5, 9)); busy = true; move(1300, cam.position, p).then(() => { busy = false; }); }
 
   return {
-    openCab, openShelf, take, back,
+    openCab, openShelf, take, back, find, spots, get lit() { return lit?.wine.id; },
     get state() { return state; }, get busy() { return busy; },
     dispose() {
       dead = true; cancelAnimationFrame(raf); ro.disconnect(); tweens.clear();

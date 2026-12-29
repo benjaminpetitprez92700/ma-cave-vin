@@ -11,6 +11,9 @@ export const COLORS = {
 export const STATUS = {
   depasse: 'Date dépassée', vite: 'À boire vite', pret: 'Prêt à boire', garder: 'À garder', inconnu: 'Sans date',
 };
+// Contenance en centilitres. Une fiche par format : un magnum n'a ni le prix ni la garde d'une bouteille.
+export const SIZES = { 37.5: 'Demi-bouteille', 50: '50 cl', 75: 'Bouteille', 150: 'Magnum', 300: 'Jéroboam', 600: 'Mathusalem' };
+export const sizeName = (w) => (w.size === 75 ? '' : SIZES[w.size]);
 export const REASONS = { bue: 'Bue', offerte: 'Offerte', autre: 'Autre' };
 
 // Les endroits : nom, clayettes et place totale se changent dans les réglages, pas leur nombre. shelves 0 : un casier, sans clayette.
@@ -19,7 +22,7 @@ const defaults = () => CELLARS.map((c) => ({ ...c }));
 
 let seq = 0;
 export const newId = () => Date.now().toString(36) + (seq++).toString(36) + Math.random().toString(36).slice(2, 7);
-export const emptyState = () => ({ version: 1, wines: [], history: [], meals: [], cellars: defaults() });
+export const emptyState = () => ({ version: 1, wines: [], history: [], meals: [], menus: [], tastes: '', cellars: defaults() });
 // Champs que l'IA peut remplir. On garde ce qu'elle a écrit (wine.ai) pour ne remplacer que ça quand on lui redemande.
 export const AI_FIELDS = ['name', 'producer', 'vintage', 'region', 'grapes', 'description', 'food', 'aging', 'serving', 'from', 'to'];
 
@@ -41,6 +44,10 @@ export function parseYear(v) {
   return n !== null && Number.isInteger(n) && n >= 1800 && n <= 2200 ? n : null;
 }
 const count = (v) => Math.min(9999, Math.max(0, Math.floor(Number(v)) || 0));
+const day = (v) => (/^\d{4}-\d\d-\d\d$/.test(v) ? v : '');
+// Bouteilles mises de côté : { pour quoi, combien, quel jour (facultatif) }, la plus proche d'abord.
+const cleanHolds = (raw) => (Array.isArray(raw) ? raw : []).map((h) => ({ id: validId(h?.id) ? h.id : newId(), label: text(h?.label, 80) || 'Réservée', qty: count(h?.qty), date: day(h?.date) }))
+  .filter((h) => h.qty).sort((a, b) => (a.date || '9').localeCompare(b.date || '9')).slice(0, 30);
 const placeKey = (p) => fold(p.rack) + '\u0000' + fold(p.shelf);
 
 // « Clayette 03 », « layette 3 » et « 3 » désignent la même.
@@ -69,7 +76,7 @@ export function cleanWine(w) {
     vintage: parseYear(w.vintage), color: Object.hasOwn(COLORS, w.color) ? w.color : 'autre',
     price: parseNumber(w.price), from, to, notes: text(w.notes, 2000),
     grapes: text(w.grapes, 200), description: text(w.description, 2000), food: text(w.food, 1000), aging: text(w.aging, 1000), serving: text(w.serving, 200),
-    places: cleanPlaces(w.places),
+    places: cleanPlaces(w.places), holds: cleanHolds(w.holds), size: Object.hasOwn(SIZES, Number(w.size)) ? Number(w.size) : 75,
     priceLow: low ?? high, priceHigh: high ?? low, aiAt: Number(w.aiAt) || 0,
     ai: Object.fromEntries(AI_FIELDS.filter((k) => w.ai && Object.hasOwn(w.ai, k)).map((k) => [k, text(w.ai[k], 2000)])),
     created: Number(w.created) || Date.now(), photo: Number(w.photo) || 0,
@@ -112,12 +119,16 @@ export function cleanState(raw) {
     color: Object.hasOwn(COLORS, h.color) ? h.color : 'autre', type: h.type === 'in' ? 'in' : 'out',
     reason: Object.hasOwn(REASONS, h.reason) ? h.reason : '', qty: count(h.qty) || 1,
     date: /^\d{4}-\d\d-\d\d$/.test(h.date) ? h.date : today(), rating: Math.min(5, count(h.rating)),
-    note: text(h.note, 2000), rack: text(h.rack, 40), shelf: cleanShelf(h.shelf), at: Number(h.at) || 0,
+    note: text(h.note, 2000), tags: [...new Set(Array.isArray(h.tags) ? h.tags : [])].filter((t) => typeof t === 'string' && /^[a-z]{1,20}$/.test(t)).slice(0, 12), hold: text(h.hold, 80), holdDate: day(h.holdDate), rack: text(h.rack, 40), shelf: cleanShelf(h.shelf), at: Number(h.at) || 0,
     paid: parseNumber(h.paid), value: parseNumber(h.value),
   }));
   const meals = (Array.isArray(raw.meals) ? raw.meals : []).filter((m) => m && typeof m === 'object' && text(m.meal, 300)).slice(-20).map((m) => ({
     meal: text(m.meal, 300), at: Number(m.at) || 0, advice: text(m.advice, 1000),
     picks: (Array.isArray(m.picks) ? m.picks : []).slice(0, 3).map((p) => ({ wineId: text(p?.wineId, 60), why: text(p?.why, 1000), serving: text(p?.serving, 200) })),
+  }));
+  const menus = (Array.isArray(raw.menus) ? raw.menus : []).filter((m) => m && typeof m === 'object').slice(-10).map((m) => ({
+    id: validId(m.id) ? m.id : newId(), at: Number(m.at) || 0, meal: text(m.meal, 300), budget: parseNumber(m.budget), advice: text(m.advice, 1000),
+    picks: (Array.isArray(m.picks) ? m.picks : []).slice(0, 4).map((p) => ({ name: text(p?.name, 200), price: parseNumber(p?.price), shop: parseNumber(p?.shop), why: text(p?.why, 1000), glass: !!p?.glass })),
   }));
   const cellars = cleanCellars(raw.cellars), first = cellars.find((c) => fold(c.name).includes('cuisine')) || cellars[0];
   // Une bouteille est toujours dans un endroit connu : sans cave connue, elle va dans celle de la cuisine.
@@ -125,11 +136,17 @@ export function cleanState(raw) {
   for (const w of wines) w.places = cleanPlaces(w.places.map(settle));
   history.forEach(settle);
   wines.forEach((w) => relabel(history, w));
-  return { version: 1, wines, history, meals, cellars };
+  return { version: 1, wines, history, meals, menus, tastes: text(raw.tastes, 1000), cellars };
 }
 
 export const qty = (w) => w.places.reduce((n, p) => n + p.qty, 0);
 export const qtyIn = (w, rack) => (rack ? w.places.reduce((n, p) => n + (fold(p.rack) === fold(rack) ? p.qty : 0), 0) : qty(w));
+// Réservées, et libres. Si tu as promis plus que ce qu'il reste, tout est réservé.
+export const promised = (w) => w.holds.reduce((n, h) => n + h.qty, 0);
+export const held = (w) => Math.min(qty(w), promised(w));
+export const free = (w) => qty(w) - held(w);
+export function addHold(w, hold) { const n = Math.min(free(w), count(hold.qty)); if (!n) return null; const h = cleanHolds([{ ...hold, id: '', qty: n }])[0]; w.holds = cleanHolds([...w.holds, h]); return h; }
+export const dropHold = (w, id) => { w.holds = w.holds.filter((h) => h.id !== id); };
 export const cellarNames = (state) => state.cellars.map((c) => c.name);
 export const cellarOf = (state, name) => state.cellars.find((c) => fold(c.name) === fold(name)) || state.cellars[0];
 export function renameCellar(state, from, to) {
@@ -171,7 +188,7 @@ export function search(wines, { q = '', color = '', region = '', rack = '', stoc
     if (rack && stock === 'in' && !qtyIn(w, rack)) return false;
     if (color && w.color !== color) return false;
     if (region && fold(w.region) !== fold(region)) return false;
-    const hay = fold([w.name, w.producer, w.region, w.vintage, COLORS[w.color].label, w.notes, w.grapes, w.food, ...w.places.map(placeName)].join(' '));
+    const hay = fold([w.name, sizeName(w), ...w.holds.map((h) => h.label), w.producer, w.region, w.vintage, COLORS[w.color].label, w.notes, w.grapes, w.food, ...w.places.map(placeName)].join(' '));
     return words.every((x) => hay.includes(x));
   });
   const by = {
@@ -189,7 +206,7 @@ export function relabel(history, w) {
 }
 const entry = (w, type, n, place, extra) => ({
   id: newId(), wineId: w.id, label: fullName(w), color: w.color, type, reason: '', qty: n, date: today(),
-  rating: 0, note: '', rack: place.rack, shelf: place.shelf, at: Date.now(), paid: w.price, value: worth(w), ...extra,
+  rating: 0, note: '', tags: [], hold: '', holdDate: '', rack: place.rack, shelf: place.shelf, at: Date.now(), paid: w.price, value: worth(w), ...extra,
 });
 
 export function addBottles(state, wineId, place, n, extra = {}) {
@@ -206,9 +223,11 @@ export function takeBottles(state, wineId, placeIndex, n, extra = {}) {
   if (!p) return null;
   n = Math.min(p.qty, count(n));
   if (!n) return null;
-  p.qty -= n;
+  const { holdId, ...more } = extra, h = w.holds.find((x) => x.id === holdId);
+  if (h) { n = Math.min(n, h.qty); more.hold = h.label; more.holdDate = h.date; }
+  p.qty -= n; if (h) { h.qty -= n; w.holds = cleanHolds(w.holds); }
   w.places = cleanPlaces(w.places);
-  const e = entry(w, 'out', n, p, { reason: 'bue', ...extra });
+  const e = entry(w, 'out', n, p, { reason: 'bue', ...more });
   state.history.push(e);
   return e;
 }
@@ -219,7 +238,10 @@ export function undo(state, entryId) {
   const [e] = state.history.splice(i, 1);
   const w = state.wines.find((x) => x.id === e.wineId);
   if (!w) return true;
-  if (e.type === 'out') w.places = cleanPlaces([...w.places, e]);
+  if (e.type === 'out') {
+    w.places = cleanPlaces([...w.places, e]);
+    if (e.hold) { const h = w.holds.find((x) => x.label === e.hold && x.date === e.holdDate); if (h) h.qty += e.qty; else w.holds = cleanHolds([...w.holds, { label: e.hold, date: e.holdDate, qty: e.qty }]); } // elle redevient réservée
+  }
   else {
     const p = w.places.find((x) => placeKey(x) === placeKey(e));
     if (p) p.qty = Math.max(0, p.qty - e.qty);
@@ -286,7 +308,7 @@ export function stats(state, year = new Date().getFullYear()) {
 // « Surprends-moi » : tire une bouteille prête à boire. Celles qui pressent ont plus de chances ; not : la dernière tirée.
 export function surprise(wines, { color = '', not = '', rnd = Math.random } = {}) {
   const CHANCE = { vite: 4, depasse: 3, pret: 2, inconnu: 1 };
-  const stock = wines.filter((w) => qty(w) && (!color || w.color === color)), ready = stock.filter((w) => ['vite', 'depasse', 'pret'].includes(status(w)));
+  const stock = wines.filter((w) => free(w) && (!color || w.color === color)), ready = stock.filter((w) => ['vite', 'depasse', 'pret'].includes(status(w)));
   const early = !ready.length; let all = early ? stock : ready;
   if (all.length > 1) all = all.filter((w) => w.id !== not);
   if (!all.length) return null;
