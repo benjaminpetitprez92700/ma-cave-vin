@@ -1,0 +1,8 @@
+{
+  "appId": "com.macavevin.app",
+  "appName": "Ma Cave à Vin",
+  "webDir": "www",
+  "backgroundColor": "#3b0f1f",
+  "android": { "backgroundColor": "#3b0f1f", "adjustMarginsForEdgeToEdge": "auto" },
+  "ios": { "backgroundColor": "#3b0f1f" }
+}

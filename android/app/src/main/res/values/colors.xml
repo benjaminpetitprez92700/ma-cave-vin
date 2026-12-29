@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="cave">#3b0f1f</color>
+    <color name="colorPrimary">#7a1f3d</color>
+    <color name="colorPrimaryDark">#3b0f1f</color>
+    <color name="colorAccent">#7a1f3d</color>
+</resources>

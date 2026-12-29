@@ -1,0 +1,11 @@
+// Mode hors-ligne pour la version navigateur (l'appli native embarque déjà ses fichiers).
+const CACHE = 'macave-v1';
+const FILES = ['./', 'index.html', 'css/style.css', 'js/app.js', 'js/logic.js', 'js/store.js', 'icon.svg', 'icon-192.png', 'icon-512.png',
+  'manifest.webmanifest', 'fonts/young-serif-latin-400-normal.woff2'];
+self.addEventListener('install', (e) => { self.skipWaiting(); e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES))); });
+self.addEventListener('activate', (e) => e.waitUntil(caches.keys()
+  .then((ks) => Promise.all(ks.filter((k) => k.startsWith('macave-') && k !== CACHE).map((k) => caches.delete(k))))
+  .then(() => self.clients.claim())));
+self.addEventListener('fetch', (e) => {
+  if (e.request.method === 'GET') e.respondWith(fetch(e.request).catch(() => caches.match(e.request, { ignoreSearch: true })));
+});
