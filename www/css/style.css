@@ -206,3 +206,42 @@ h4 { display: flex; align-items: center; justify-content: space-between; gap: 10
 .cellars strong { font: 400 24px/1.15 var(--serif); }
 .cellars [aria-pressed=true] { background: var(--accent); color: var(--on-accent); }
 .cellar-edit { display: grid; gap: 8px; }
+
+/* cave virtuelle */
+.open3d { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 148px; padding: 18px; margin-bottom: 14px; border-radius: 18px; color: #fbeee2; background: linear-gradient(90deg, rgb(26 8 10 / .82), rgb(26 8 10 / .1)), url(../img/cave.jpg) 50% 32% / cover #2a1510; }
+.open3d span { flex: 1; font-size: 15px; } .open3d strong { display: block; font: 400 26px/1.2 var(--serif); margin-bottom: 4px; } .open3d svg { width: 30px; }
+.c3d { position: fixed; inset: 0; width: 100%; height: 100%; max-width: none; max-height: none; padding: 0; border: 0; color: #fbeee2; background: url(../img/cave.jpg) 50% / cover #1a0b09; overflow: hidden; }
+.c3d-view { position: absolute; inset: 0; } .c3d-view canvas { display: block; }
+.c3d > header { position: absolute; inset: 0 0 auto; display: flex; align-items: center; justify-content: space-between; padding: calc(env(safe-area-inset-top) + 8px) 10px 26px; background: linear-gradient(rgb(15 5 5 / .75), transparent); pointer-events: none; }
+.c3d > header button { pointer-events: auto; background: rgb(20 8 8 / .5); } .c3d h2 { font-size: 22px; }
+.c3d-panel { position: absolute; inset: auto 0 0; padding: 40px 0 calc(env(safe-area-inset-bottom) + 16px); background: linear-gradient(transparent, rgb(15 5 5 / .88) 45%); pointer-events: none; display: grid; gap: 10px; }
+.c3d-panel > * { max-width: 620px; width: 100%; margin: 0 auto; padding: 0 16px; } .c3d-panel button { pointer-events: auto; }
+.c3d-panel > p { text-align: center; }
+.c3d-row { display: flex; gap: 8px; overflow-x: auto; scrollbar-width: none; pointer-events: auto; padding-block: 3px !important; } .c3d-row::before, .c3d-row::after { content: ''; margin: auto; }
+.pill { flex: none; max-width: 240px; padding: 10px 16px; border-radius: 14px; background: rgb(60 28 24 / .82); border: 1px solid rgb(255 220 180 / .22); font-size: 14px; color: #e5cdbd; }
+.pill b { display: flex; align-items: center; gap: 7px; font: 400 17px/1.25 var(--serif); color: #fff4e8; } .pill i { width: 11px; height: 11px; border-radius: 50%; background: var(--c); flex: none; }
+.c3d-card { display: flex; align-items: center; gap: 14px; } .c3d-card h3 { font-size: 24px; } .c3d-card .tags { margin-top: 6px; }
+.c3d .btn { background: rgb(255 240 225 / .16); color: #fff4e8; flex: 1; padding-inline: 10px; } .c3d .btn.main { background: #a3213f; color: #fff; } .c3d :focus-visible { outline-color: #ffd9b0; }
+
+/* finitions */
+body { background: linear-gradient(rgb(59 15 31 / .72), var(--cave) 190px), url(../img/cave.jpg) 50% 30% / 100% 260px no-repeat var(--cave); }
+.card, .panel, .tile, .meal, .shelf, .cellars button { box-shadow: 0 1px 2px rgb(40 15 25 / .07), 0 6px 18px -8px rgb(40 15 25 / .16); }
+.pic { width: 52px; height: 76px; background: radial-gradient(ellipse at 50% 40%, color-mix(in srgb, var(--c) 34%, #fff8f0), color-mix(in srgb, var(--c) 16%, #e9e0da)); }
+.pic .render { height: 70px; width: auto; object-fit: contain; filter: drop-shadow(0 2px 2px rgb(30 10 10 / .35)); }
+.best .pic { width: 38px; height: 54px; } .best .pic .render { height: 49px; }
+.card-main:active, .open3d:active, .best button:active, .tile:active { transform: scale(.985); } .card-main, .open3d, .btn, .cellars button { transition: transform .12s, background-color .2s, color .2s; } .btn:active { transform: scale(.97); }
+.shelf { padding: 14px 12px 0; border: 0; overflow: hidden; }
+.shelf .rack-row { gap: 4px; padding: 14px 6px 0; margin: 0 -2px; border-radius: 8px 8px 0 0; background: linear-gradient(#241612, #3d261c); border-bottom: 13px solid #b98654; border-image: linear-gradient(#d3a06b, #b27e4b 25%, #8a5b31) 1; min-height: 66px; align-items: end; }
+.shelf .names { margin: 0; padding: 10px 0 12px; }
+.rack-row i { width: 38px; height: 38px; background: radial-gradient(circle at 38% 30%, rgb(255 255 255 / .75) 0 4%, transparent 13%), radial-gradient(circle, var(--foil, #6d1026) 0 37%, rgb(0 0 0 / .55) 40% 44%, transparent 46%), radial-gradient(circle at 34% 24%, rgb(255 255 255 / .5), transparent 34%), radial-gradient(circle, var(--glass, #14210f) 52%, color-mix(in srgb, var(--glass, #14210f) 55%, #000) 100%); box-shadow: 0 2px 4px rgb(0 0 0 / .5); }
+.shelf .rack-row em { color: #f6e3cf; }
+[data-color=blanc] { --foil: #d3bd7a; --glass: #a8a63c; } [data-color=rose] { --foil: #f0d3cb; --glass: #ea9c8c; } [data-color=bulles] { --foil: #d8ad50; --glass: #2b5522; } [data-color=moelleux] { --foil: #4b2f18; --glass: #d18a22; } [data-color=autre] { --foil: #55565e; --glass: #2c2d31; }
+.rack-row .hole { background: none; box-shadow: none; }
+.value { color: #fbeee2; border-radius: 18px; padding: 20px 18px; background: linear-gradient(90deg, rgb(26 8 10 / .85), rgb(26 8 10 / .45)), url(../img/cave.jpg) 50% 35% / cover #2a1510; } .value small, .value .hint { color: #e0c3b2; }
+@media (prefers-reduced-motion: no-preference) {
+  main.enter > * { animation: up .38s cubic-bezier(.2, .8, .3, 1) backwards; } main.enter > :nth-child(2) { animation-delay: .04s; } main.enter > :nth-child(3) { animation-delay: .08s; } main.enter > :nth-child(n+4) { animation-delay: .12s; }
+  .sheet[open] { animation: rise .32s cubic-bezier(.2, .85, .3, 1); } .c3d[open] { animation: fade .45s; }
+}
+@keyframes up { from { opacity: 0; transform: translateY(14px); } } @keyframes rise { from { transform: translateY(60px); opacity: 0; } } @keyframes fade { from { opacity: 0; } }
+.tiles:not(.big) { grid-template-columns: repeat(auto-fit, minmax(96px, 1fr)); }
+.wine-head { display: flex; align-items: center; gap: 16px; } .wine-head .pic { width: 84px; height: 132px; border-radius: 12px; } .wine-head .pic .render { height: 122px; }

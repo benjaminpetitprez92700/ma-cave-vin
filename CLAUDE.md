@@ -26,3 +26,6 @@
   `localStorage` (`macave.claudeKey`), jamais dans le code ni dans l'export. L'IA n'écrase jamais un champ tapé à la main.
 - Emplacement : `places[].shelf` = clayette, `places[].rack` = cave (« Cave cuisine », « Cave salle », liste dans `state.cellars`). `AI.pair` propose des vins de la cave selon le repas.
 - Tout ce que l'IA trouve est enregistré (`wine.ai`, `priceLow/priceHigh`, `state.meals`) : ne jamais rappeler Claude sans action de l'utilisateur.
+- Cave virtuelle : `www/js/cave3d.js` (Three.js r170 vendorisé, chargé seulement quand on l'ouvre). Bouteilles, armoires et étiquettes sont fabriquées
+  par le code ; `open3d()` dans `app.js` prépare les données et affiche le panneau du bas. Il faut WebGL ; sinon la liste des clayettes suffit.
+- Images de `www/img/` : bouteilles rendues avec Blender, fond de cave tiré d'un HDRI Poly Haven (licence CC0).
