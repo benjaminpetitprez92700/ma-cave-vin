@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import * as L from '../www/js/logic.js';
+import * as O from '../www/js/organize.js';
 import * as G from '../www/js/geo.js';
 import * as T from '../www/js/taste.js';
 import * as B from '../www/js/blind.js';
@@ -237,4 +238,32 @@ test('roue des arômes : dix familles, indices et comptes', async () => {
   assert.ok(!R.usual({ grapes: 'Cabernet sauvignon', color: 'rouge' }).includes('buis')); assert.ok(R.usual({ grapes: 'Sauvignon', color: 'blanc' }).includes('buis'));
   assert.deepEqual(R.count([{ aromas: ['cerise', 'cuir'] }, { aromas: ['cerise'] }, {}]).map((x) => [x.name, x.n]), [['Cerise', 2], ['Cuir', 1]]);
   const s = L.cleanState({ wines: [], history: [{ type: 'out', reason: 'bue', aromas: ['cerise', 'cerise', 3, 'A!'], moment: 'Chez Paul', photo: 5 }] }); assert.deepEqual([s.history[0].aromas, s.history[0].moment, s.history[0].photo], [['cerise'], 'Chez Paul', 5]);
+});
+
+test('réglages des caves : places et températures par clayette', () => {
+  const s = L.cleanState({ wines: [], cellars: [{ name: 'Cave cuisine', shelves: 3, cap: 100 }, { name: 'Cave salle', shelves: 2, caps: [6, 14], temps: ['8', '16,5'] }] }), [c, r, g] = s.cellars;
+  assert.deepEqual([c.caps, c.cap, c.temp, c.temps], [[34, 33, 33], 100, null, []]); assert.deepEqual([r.cap, r.temps], [20, [8, 16.5]]); assert.equal(g.cap, 60);
+  L.setCellar(c, { shelves: 4 }); assert.deepEqual([c.caps, c.cap], [[34, 33, 33, 33], 133]); L.setCellar(c, { shelves: 1, temp: '12' }); assert.deepEqual([c.cap, c.temp], [34, 12]);
+  L.setCellar(r, { shelves: 3 }); assert.deepEqual(r.temps, [8, 16.5, 16.5]); assert.equal(L.setCellar(g, { cap: 80, temp: 99 }).temp, null); assert.equal(g.cap, 80);
+  assert.deepEqual(L.cleanState(JSON.parse(JSON.stringify(s))), s); assert.deepEqual(L.layout(s)[1].shelves.map((x) => [x.cap, x.temp]), [[6, 8], [14, 16.5], [14, 16.5]]);
+});
+test('organiser : bonne température, tout rentre, peu de gestes', () => {
+  const W = (id, color, shelf, qty, more = {}) => ({ id, name: id, color, vintage: 2024, places: [{ rack: 'Cave cuisine', shelf, qty }], from: 2020, to: 2040, ...more });
+  const s = L.cleanState({ cellars: [{ name: 'Cave cuisine', shelves: 3, caps: [10, 10, 10], temps: [16, 12, 8] }], wines: [W('rouge', 'rouge', '3', 6), W('blanc', 'blanc', '1', 4), W('bulles', 'bulles', '', 5), W('garde', 'rouge', '1', 7, { from: 2090, to: 2095 }), W('servi', 'rouge', '1', 2, { serving: 'Entre 7 et 9 °C' })] });
+  const total = s.wines.reduce((n, w) => n + L.qty(w), 0), one = { racks: ['Cave cuisine'] }, p = O.organize(s, one), at = (id) => p.shelves.find((x) => x.items.some((i) => i.wine.id === id)).shelf;
+  assert.deepEqual([at('rouge'), at('garde'), at('bulles')], ['1', '2', '3']); assert.ok(p.shelves.every((x) => x.qty <= x.cap)); assert.equal(p.full, 0);
+  for (const mode of Object.keys(O.MODES)) { const t = structuredClone(s), q = O.organize(t, { ...one, mode }); for (const m of q.moves) assert.equal(O.applyMove(t, m), m.qty);
+    assert.equal(t.wines.reduce((n, w) => n + L.qty(w), 0), total); assert.equal(L.layout(t)[0].shelves.some((x) => x.rest), false); assert.ok(L.layout(t)[0].shelves.every((x) => x.qty <= x.cap));
+    assert.equal(O.organize(t, { ...one, mode }).moves.length, 0, `stable : ${mode}`); assert.deepEqual(L.cleanState(JSON.parse(JSON.stringify(t))).wines.map((w) => L.qty(w)), t.wines.map(L.qty)); }
+  L.setCellar(s.cellars[0], { shelves: 1 }); const f = O.organize(s, one); assert.equal(f.full, total - 10);
+  assert.equal(O.organize(L.emptyState(), { racks: ['Garage'] }).moves.length, 0);
+});
+test('organiser : hasard, caves mélangées', () => {
+  let r = 7; const rnd = (n) => (r = (r * 1103515245 + 12345) % 2147483648) % n, colors = Object.keys(L.COLORS);
+  for (let k = 0; k < 60; k++) {
+    const s = L.cleanState({ wines: Array.from({ length: 1 + rnd(40) }, (_, i) => ({ id: `w${i}`, name: `w${i}`, color: colors[rnd(6)], vintage: 2010 + rnd(15), region: ['Bordeaux', 'Rhône', '', 'Alsace'][rnd(4)], places: Array.from({ length: 1 + rnd(3) }, () => ({ rack: ['Cave cuisine', 'Cave salle', 'Garage'][rnd(3)], shelf: String(rnd(5)), qty: 1 + rnd(12) })) })) });
+    const mode = Object.keys(O.MODES)[k % 4], racks = L.cellarNames(s), n = s.wines.reduce((a, w) => a + L.qty(w), 0), p = O.organize(s, { racks, mode });
+    assert.equal(p.shelves.reduce((a, x) => a + x.qty, 0) + p.full, n); assert.ok(p.shelves.every((x) => x.qty <= x.cap)); for (const m of p.moves) assert.equal(O.applyMove(s, m), m.qty);
+    assert.equal(s.wines.reduce((a, w) => a + L.qty(w), 0), n);
+  }
 });

@@ -17,8 +17,20 @@ export const sizeName = (w) => (w.size === 75 ? '' : SIZES[w.size]);
 export const REASONS = { bue: 'Bue', offerte: 'Offerte', autre: 'Autre' };
 
 // Les endroits : nom, clayettes et place totale se changent dans les réglages, pas leur nombre. shelves 0 : un casier, sans clayette.
-export const CELLARS = [{ name: 'Cave cuisine', shelves: 4, cap: 200 }, { name: 'Cave salle', shelves: 2, cap: 20 }, { name: 'Garage', shelves: 0, cap: 60 }];
-const defaults = () => CELLARS.map((c) => ({ ...c }));
+// caps : places de chaque clayette (cap est leur total). temp : température de la cave ; temps : une par clayette, vide si la cave n'en a qu'une.
+export const CELLARS = [{ name: 'Cave cuisine', shelves: 4, cap: 200, caps: [50, 50, 50, 50], temp: null, temps: [] }, { name: 'Cave salle', shelves: 2, cap: 20, caps: [10, 10], temp: null, temps: [] }, { name: 'Garage', shelves: 0, cap: 60, caps: [], temp: null, temps: [] }];
+const defaults = () => structuredClone(CELLARS);
+export const readTemp = (v) => { const n = v == null || typeof v === 'boolean' ? null : parseNumber(v); return n != null && n >= 1 && n <= 30 ? Math.round(n * 2) / 2 : null; };
+export const tempText = (t) => (t == null ? '' : `${String(t).replace('.', ',')} °C`);
+// Partage la place totale entre les clayettes, au plus juste.
+const share = (cap, n) => Array.from({ length: n }, (_, i) => Math.floor(cap / n) + (i < cap % n ? 1 : 0));
+// Change la taille ou les températures d'une cave. Ajouter une clayette copie la dernière.
+export function setCellar(c, { shelves = c.shelves, caps = c.caps, cap, temp = c.temp, temps = c.temps }) {
+  const fit = (list, empty) => Array.from({ length: shelves }, (_, i) => list[i] ?? list.at(-1) ?? empty);
+  c.shelves = shelves; c.caps = shelves ? fit(caps, 10).map((n) => Math.max(1, Math.min(500, count(n)))) : []; c.cap = shelves ? c.caps.reduce((a, b) => a + b, 0) : Math.max(1, Math.min(2000, count(cap ?? c.cap)));
+  c.temp = readTemp(temp); c.temps = shelves && temps.length ? fit(temps, null).map(readTemp) : [];
+  return c;
+}
 
 let seq = 0;
 export const newId = () => Date.now().toString(36) + (seq++).toString(36) + Math.random().toString(36).slice(2, 7);
@@ -114,7 +126,8 @@ function cleanCellars(raw) {
     const name = text(c?.name ?? c, 40), base = CELLARS[out.length];
     if (!name || !base || out.some((x) => fold(x.name) === fold(name))) continue;
     const shelves = base.shelves && (Math.min(12, count(c?.shelves)) || base.shelves);
-    out.push({ name, shelves, cap: Math.max(shelves, 1, Math.min(2000, count(c?.cap)) || base.cap) });
+    const cap = Math.max(shelves, 1, Math.min(2000, count(c?.cap)) || base.cap), caps = Array.isArray(c?.caps) && c.caps.some(count) ? c.caps.slice(0, 12) : share(cap, shelves);
+    out.push(setCellar({ name, shelves, cap, caps: [], temp: null, temps: [] }, { caps, temp: c?.temp, temps: Array.isArray(c?.temps) ? c.temps.slice(0, 12) : [] }));
   }
   return out;
 }
@@ -312,10 +325,9 @@ export function layout(state) {
   return state.cellars.map((c) => {
     if (!c.shelves) {
       const items = state.wines.map((w) => ({ wine: w, qty: qtyIn(w, c.name) })).filter((x) => x.qty), n = items.reduce((a, x) => a + x.qty, 0);
-      return mark({ ...c, casier: true, qty: n, shelves: [{ name: '', label: 'Casier', cap: c.cap, qty: n, items }] });
+      return mark({ ...c, casier: true, qty: n, shelves: [{ name: '', label: 'Casier', cap: c.cap, temp: c.temp, qty: n, items }] });
     }
-    const room = Math.round(c.cap / c.shelves);
-    const shelves = Array.from({ length: c.shelves }, (_, i) => ({ name: String(i + 1), label: `Clayette ${i + 1}`, cap: room, qty: 0, items: [] }));
+    const shelves = Array.from({ length: c.shelves }, (_, i) => ({ name: String(i + 1), label: `Clayette ${i + 1}`, cap: c.caps[i] ?? Math.round(c.cap / c.shelves), temp: c.temps.length ? c.temps[i] ?? null : c.temp, qty: 0, items: [] }));
     const rest = { name: '', rest: true, label: 'À ranger', cap: 0, qty: 0, items: [] };
     for (const w of state.wines) for (const p of w.places) {
       if (fold(p.rack) !== fold(c.name)) continue;

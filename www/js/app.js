@@ -1,4 +1,5 @@
 import * as L from './logic.js';
+import * as O from './organize.js';
 import { introOn, setIntro, introText } from './intro.js';
 import * as S from './store.js';
 import * as AI from './ai.js';
@@ -30,6 +31,7 @@ const ui = { tab: 'cave', q: '', color: '', region: '', rack: '', stock: 'in', s
 
 /* ---------- petits morceaux ---------- */
 const svg = (d) => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${d}"/></svg>`;
+const ORG = svg('M4 5h16M4 12h16M4 19h16M8 5v4M13 12v4M17 5v4');
 const CAL = svg('M5 6h14v14H5zM5 10h14M9 3v4M15 3v4');
 const CLOSE = svg('M6 6l12 12M18 6 6 18');
 const stars = (n) => (n ? `<span class="stars" role="img" aria-label="${n} sur 5">${'★'.repeat(n)}<i>${'★'.repeat(5 - n)}</i></span>` : '');
@@ -237,7 +239,7 @@ const PAGES = {
   },
   casiers() {
     const hero = `<button class="open3d" data-open3d><span><strong>Ouvrir ma cave</strong>Choisis une clayette, prends une bouteille et regarde-la en 3D.</span>${svg('M9 5l7 7-7 7')}</button>
-      <button class="open3d map" data-openmap><span><strong>Carte de mes vins</strong>Tes bouteilles sur la France en relief, là où elles sont nées.</span>${svg('M9 5l7 7-7 7')}</button>`;
+      <button class="open3d map" data-openmap><span><strong>Carte de mes vins</strong>Tes bouteilles sur la France en relief, là où elles sont nées.</span>${svg('M9 5l7 7-7 7')}</button>${S.state.wines.some(L.qty) ? `<button class="btn wide organize" data-organize="${esc(ui.rack)}">${ORG}Organiser ma cave</button>` : ''}`;
     const circles = (s) => s.items.map(({ wine: w, qty, held }) => {
       const shown = Math.min(qty, 24);
       return `<button data-wine="${w.id}" aria-label="${esc(L.fullName(w))}, ${bottles(qty)}${held ? `, dont ${plural(held, 'réservée')}` : ''}">${`<i data-color="${w.color}" class="held"></i>`.repeat(Math.min(held, shown))}${`<i data-color="${w.color}"></i>`.repeat(Math.max(0, shown - held))}${qty > shown ? `<em>+${qty - shown}</em>` : ''}</button>`;
@@ -245,8 +247,8 @@ const PAGES = {
     const names = (s) => s.items.map(({ wine: w, qty }) => `<span data-color="${w.color}"><i></i>${esc(L.fullName(w))}${qty > 1 ? ` × ${qty}` : ''}</span>`).join('');
     return hero + cellarSwitch() + (L.allHolds(S.state).length ? '<p class="held-key"><i></i>Capsule violette : bouteille réservée</p>' : '') + L.layout(S.state).filter((c) => !ui.rack || L.fold(c.name) === L.fold(ui.rack)).map((c) => `<section class="rack"><h2>${esc(c.name)}<small>${c.qty} sur ${c.cap} bouteilles</small></h2>
       <div class="fill${c.qty > c.cap ? ' over' : ''}"><i style="width:${Math.min(100, 100 * c.qty / c.cap)}%"></i></div>
-      ${[...c.shelves].sort((a, b) => !!b.rest - !!a.rest).map((s) => (!s.rest ? `<div class="shelf"><h3>${s.label}<small>${s.qty > s.cap ? 'trop pleine, ' : ''}${s.qty} / ${s.cap}</small></h3><div class="rack-row">${circles(s)}</div><p class="names">${names(s) || 'Vide'}</p></div>`
-        : `<div class="panel todo"><h3>À ranger<small>${bottles(s.qty)}</small></h3><p class="hint">Choisis la clayette de chaque vin.</p><ul>${s.items.map(({ wine: w, qty }) => `<li><button data-wine="${w.id}"><b>${esc(L.fullName(w))}</b><small>${bottles(qty)}</small></button><select data-tidy="${w.id}" data-in="${esc(c.name)}" aria-label="Clayette de ${esc(L.fullName(w))}">${shelfOptions(c.name, '')}</select></li>`).join('')}</ul></div>`)).join('')}</section>`).join('');
+      ${[...c.shelves].sort((a, b) => !!b.rest - !!a.rest).map((s) => (!s.rest ? `<div class="shelf"><h3>${s.label}<small>${s.temp != null ? `${L.tempText(s.temp)}, ` : ''}${s.qty > s.cap ? 'trop pleine, ' : ''}${s.qty} / ${s.cap}</small></h3><div class="rack-row">${circles(s)}</div><p class="names">${names(s) || 'Vide'}</p></div>`
+        : `<div class="panel todo"><h3>À ranger<small>${bottles(s.qty)}</small></h3><p class="hint">Choisis la clayette de chaque vin, ou laisse l’appli proposer.</p><button class="btn small" data-organize="${esc(c.name)}">${ORG}Proposer un rangement</button><ul>${s.items.map(({ wine: w, qty }) => `<li><button data-wine="${w.id}"><b>${esc(L.fullName(w))}</b><small>${bottles(qty)}</small></button><select data-tidy="${w.id}" data-in="${esc(c.name)}" aria-label="Clayette de ${esc(L.fullName(w))}">${shelfOptions(c.name, '')}</select></li>`).join('')}</ul></div>`)).join('')}</section>`).join('');
   },
   boire() {
     const inStock = S.state.wines.filter(L.qty);
@@ -1138,6 +1140,56 @@ async function doExport() {
   toast('Sauvegarde téléchargée');
 }
 const usd = (v) => `${v.toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: v < 0.1 ? 3 : 2 })} $`;
+const cellarEdit = (c, i) => {
+  const num = (k, v, label, max, more = '') => `<label class="field"><small>${label}</small><input type="number" inputmode="numeric" min="1" max="${max}" data-set="${k}" value="${v}"${more}></label>`;
+  const deg = (k, v, label, more = '') => `<label class="field deg"><small>${label}</small><input inputmode="decimal" maxlength="5" data-set="${k}" value="${v == null ? '' : String(v).replace('.', ',')}" placeholder="°C"${more}></label>`;
+  const same = c.caps.every((n) => n === c.caps[0]), multi = c.temps.length > 0;
+  return `<div class="cellar-edit" data-cellar="${i}"><input data-set="name" maxlength="40" aria-label="Nom de la cave" value="${esc(c.name)}">
+    ${c.shelves ? `<div class="two">${num('shelves', c.shelves, 'Clayettes', 12)}${num('each', same ? c.caps[0] : '', 'Bouteilles par clayette', 500, same ? '' : ' placeholder="Varie"')}</div>
+      <div class="side3d" role="group" aria-label="Température"><span>Température</span><button type="button" data-multi="0" aria-pressed="${!multi}">Unique</button><button type="button" data-multi="1" aria-pressed="${multi}">Par clayette</button></div>
+      ${multi ? '' : deg('temp', c.temp, 'Température de la cave (°C)')}
+      <details${multi || !same ? ' open' : ''}><summary>Régler chaque clayette</summary><div class="shelf-set">${c.caps.map((n, k) => `<fieldset><legend>Clayette ${k + 1}${k ? '' : ' (en haut)'}</legend>${num('caps', n, 'Bouteilles', 500, ` data-n="${k}"`)}${multi ? deg('temps', c.temps[k], 'Température (°C)', ` data-n="${k}"`) : ''}</fieldset>`).join('')}</div></details><p class="hint">${bottles(c.cap)} au total</p>`
+    : `<p class="hint">Casier à bouteilles, sans clayette</p><div class="two">${num('cap', c.cap, 'Bouteilles au total', 2000)}${deg('temp', c.temp, 'Température (°C)')}</div>`}</div>`;
+};
+// Propose une place à chaque bouteille. Rien ne bouge tant que tu n'as pas dit « Fait » : la cave de l'appli suit ce que tu ranges pour de vrai.
+function openOrganize(rack = '') {
+  const names = L.cellarNames(S.state).filter((n) => S.state.wines.some((w) => L.qtyIn(w, n))); let mode = 'conseil', where = names.includes(rack) ? rack : names.length > 1 ? names[0] : names[0] || '', plan, done = new Set();
+  const d = sheet('Organiser ma cave', `<p class="lead">L’appli propose, tu ranges, tu coches.</p>
+    ${names.length > 1 ? `<div class="chips" role="group" aria-label="Quelle cave">${[...names.map((n) => [n, n]), ['*', 'Toutes ensemble']].map(([v, t]) => `<button type="button" data-where="${esc(v)}">${esc(t)}</button>`).join('')}</div>` : ''}
+    <div class="chips" role="group" aria-label="Façon de ranger">${Object.entries(O.MODES).map(([k, t]) => `<button type="button" data-mode="${k}">${t}</button>`).join('')}</div><div data-plan></div>`);
+  const WHY = { conseil: 'Chaque vin près de sa température, ceux à garder au frais.', couleur: 'Une couleur par clayette, tant qu’il y a la place.', region: 'Les vins d’une même région ensemble.', garde: 'À boire vite en haut, à garder en bas.' };
+  const compute = () => { done = new Set(); plan = O.organize(S.state, { racks: where === '*' ? names : [where], mode }); draw(); };
+  const spot = (p) => esc(where === '*' ? L.placeName(p) : p.shelf ? L.shelfName(p.shelf) : L.cellarOf(S.state, p.rack).shelves ? 'À ranger' : p.rack);
+  const same = (a, b) => a.rack === b.rack && a.shelf === b.shelf;
+  function draw() {
+    $$('[data-where]', d).forEach((b) => b.setAttribute('aria-pressed', b.dataset.where === where)); $$('[data-mode]', d).forEach((b) => b.setAttribute('aria-pressed', b.dataset.mode === mode));
+    const todo = plan.moves.filter((m) => !done.has(m)), n = todo.reduce((a, m) => a + m.qty, 0), bad = mode === 'conseil' ? O.misfits(plan) : [], temps = plan.shelves.some((s) => s.temp != null);
+    $('[data-plan]', d).innerHTML = `<p class="hint">${WHY[mode]}</p>
+      ${mode === 'conseil' && !temps ? '<div class="tip"><p>Indique la température de tes caves : la proposition sera bien meilleure.</p><button type="button" class="btn small" data-temps>Régler mes caves</button></div>' : ''}
+      ${plan.full ? `<p class="tip">Il manque de la place pour ${bottles(plan.full)} : ${plan.full > 1 ? 'elles restent où elles sont' : 'elle reste où elle est'}.</p>` : ''}
+      ${bad.length ? `<p class="tip">Pas de clayette à la bonne température pour ${esc(bad.slice(0, 3).map((x) => `${L.fullName(x.wine)} (idéal ${L.tempText(x.ideal)})`).join(', '))}${bad.length > 3 ? ` et ${plural(bad.length - 3, 'autre')}` : ''}.</p>` : ''}
+      <p class="org-sum" aria-live="polite">${n ? `<b>${bottles(n)}</b> à déplacer${plan.total > n ? `, ${bottles(plan.total - n)} déjà à ${plan.total - n > 1 ? 'leur' : 'sa'} place` : ''}` : done.size ? '<b>Tout est rangé.</b>' : '<b>Tout est déjà à sa place.</b>'}</p>
+      ${plan.shelves.map((s, i) => { const come = plan.moves.filter((m) => same(m.to, s)), wait = come.filter((m) => !done.has(m));
+        return `<section class="org"><h3>${esc(where === '*' ? L.placeName({ rack: s.rack, shelf: s.shelf }) : s.label === 'Casier' ? s.rack : s.label)}<small>${s.temp != null ? `${L.tempText(s.temp)}, ` : ''}${s.qty} / ${s.cap}</small></h3>
+          <p class="org-for">${s.groups.length ? s.groups.slice(0, 4).map(([g, k]) => `${esc(g)} <small>${k}</small>`).join(' · ') + (s.groups.length > 4 ? ` · ${plural(s.groups.length - 4, 'autre')}` : '') : 'Libre'}</p>
+          ${come.length ? `<ul>${come.map((m) => `<li${done.has(m) ? ' class="ok"' : ''}><i data-color="${m.wine.color}"></i><span><b>${esc(L.fullName(m.wine))}${m.qty > 1 ? ` × ${m.qty}` : ''}</b><small>${m.from.shelf || !L.cellarOf(S.state, m.from.rack).shelves ? `vient de : ${spot(m.from)}` : 'à ranger'}</small></span>${done.has(m) ? '<em>Fait</em>' : `<button type="button" class="btn small" data-did="${plan.moves.indexOf(m)}" aria-label="Fait : ${esc(L.fullName(m.wine))}">Fait</button>`}</li>`).join('')}</ul>${wait.length > 1 ? `<button type="button" class="btn small wide" data-shelf-did="${i}">Tout est fait ici</button>` : ''}` : s.groups.length ? '<p class="hint">Rien à changer.</p>' : ''}</section>`; }).join('')}
+      ${n ? '<button type="button" class="btn main wide" data-all-did>J’ai tout rangé</button><p class="hint">L’appli note alors chaque bouteille à sa nouvelle place.</p>' : ''}`;
+  }
+  const apply = (list) => {
+    const was = plan, old = new Map(list.map((m) => [m.wine.id, structuredClone(wineById(m.wine.id)?.places || [])])), n = list.reduce((a, m) => a + O.applyMove(S.state, m), 0);
+    list.forEach((m) => done.add(m)); commit(); draw();
+    toast(`${bottles(n)} ${n > 1 ? 'rangées' : 'rangée'}`, 'Annuler', () => { for (const [id, p] of old) { const w = wineById(id); if (w) w.places = p; } list.forEach((m) => done.delete(m)); commit(); if (d.isConnected) { if (plan === was) draw(); else compute(); } });
+  };
+  d.addEventListener('click', (e) => {
+    const b = e.target.closest('button'), s = b?.dataset; if (!s) return;
+    if ('where' in s) { where = s.where; compute(); } else if (s.mode) { mode = s.mode; compute(); }
+    else if ('temps' in s) { closeAll(); openBackup(); $('dialog [data-cellars]')?.scrollIntoView(); }
+    else if (s.did) apply([plan.moves[+s.did]]);
+    else if (s.shelfDid) apply(plan.moves.filter((m) => !done.has(m) && same(m.to, plan.shelves[+s.shelfDid])));
+    else if ('allDid' in s) apply(plan.moves.filter((m) => !done.has(m)));
+  });
+  compute();
+}
 function openBackup() {
   const key = AI.getKey(), cost = AI.totalCost();
   const d = sheet('Réglages', `<h3>Sommelier Claude</h3>
@@ -1147,27 +1199,29 @@ function openBackup() {
         <p class="hint">Claude ne laisse pas une appli lire ton solde. Regarde-le sur <a href="https://platform.claude.com/settings/billing" target="_blank" rel="noopener">ta page de facturation</a>, écris-le ici, et l'appli retire ce qu'elle dépense.</p></div>
       <div class="actions"><button class="btn" data-setkey>Changer la clé</button><button class="btn danger-txt" data-rmkey>Retirer la clé</button></div>`
     : `<p>Connecte Claude pour remplir tes fiches à partir d'une photo et trouver le bon vin pour ton repas.</p><button class="btn wide" data-setkey>Connecter Claude</button>`}
-    <h3>Mes caves</h3>${S.state.cellars.map((c, i) => `<div class="cellar-edit"><input data-cellar-name="${esc(c.name)}" maxlength="40" aria-label="Nom de la cave" value="${esc(c.name)}">${c.shelves ? '<div class="two">' : '<p class="hint">Casier à bouteilles, sans clayette</p><div>'}${c.shelves ? `<label class="field"><small>Clayettes</small><input type="number" inputmode="numeric" min="1" max="12" data-size="shelves" data-i="${i}" value="${c.shelves}"></label>` : ''}<label class="field"><small>Bouteilles au total</small><input type="number" inputmode="numeric" min="1" max="2000" data-size="cap" data-i="${i}" value="${c.cap}"></label></div></div>`).join('')}
+    <h3>Mes caves</h3><div data-cellars>${S.state.cellars.map(cellarEdit).join('')}</div>
     <h3>Ouverture</h3><label class="check"><input type="checkbox" data-intro${introOn() ? ' checked' : ''}><span>Jouer l'animation d'entrée</span></label>
     <h3>Sauvegarde</h3><p>Ta cave est enregistrée seulement sur cet appareil. Garde une copie de temps en temps, surtout avant de changer de téléphone ou de désinstaller l'appli.</p>
     <button class="btn main wide" data-exp${S.state.wines.length ? '' : ' disabled'}>Exporter ma cave</button><p class="hint">Un fichier avec tes vins, tes photos et ton journal, à envoyer par mail ou à ranger dans ton Drive.</p>
     <label class="btn wide">Importer une sauvegarde<input type="file" hidden></label><p class="hint">La sauvegarde remplace la cave de cet appareil.</p>`);
   $('[data-intro]', d).onchange = (e) => setIntro(e.target.checked);
-  $$('[data-size]', d).forEach((i) => {
-    i.onchange = () => {
-      const c = S.state.cellars[i.dataset.i], k = i.dataset.size, n = Math.floor(Number(i.value));
-      if (!(n >= 1 && n <= Number(i.max))) { i.value = c[k]; return; }
-      c[k] = n; commit(); // les vins d'une clayette supprimée repassent dans « À ranger »
-    };
-  });
-  $$('[data-cellar-name]', d).forEach((i) => {
-    i.onchange = () => {
-      const old = i.dataset.cellarName, name = i.value.trim();
-      if (!name) { i.value = old; return; }
+  $('[data-cellars]', d).addEventListener('change', (e) => {
+    const i = e.target, box = i.closest('[data-cellar]'), c = S.state.cellars[box.dataset.cellar], k = i.dataset.set, n = +i.dataset.n; if (!k) return;
+    if (k === 'name') {
+      const old = c.name, name = i.value.trim(); if (!name) { i.value = old; return; }
       if (!L.renameCellar(S.state, old, name)) { i.value = old; return toast('Une autre cave porte déjà ce nom.'); }
-      if (L.fold(ui.rack) === L.fold(old)) ui.rack = name;
-      i.dataset.cellarName = name; commit();
-    };
+      if (L.fold(ui.rack) === L.fold(old)) ui.rack = name; return commit();
+    }
+    const heat = k === 'temp' || k === 'temps', v = heat ? L.readTemp(i.value) : Math.floor(Number(i.value));
+    if (heat ? i.value.trim() && v == null : !(v >= 1 && v <= Number(i.max))) { toast(heat ? 'Une température entre 1 et 30 °C.' : `Un nombre entre 1 et ${i.max}.`); return redraw(box); }
+    if (k === 'shelves') L.setCellar(c, { shelves: v }); else if (k === 'cap') L.setCellar(c, { cap: v }); else if (k === 'each') L.setCellar(c, { caps: c.caps.map(() => v) }); else if (k === 'temp') L.setCellar(c, { temp: v });
+    else L.setCellar(c, { [k]: c[k].map((x, m) => (m === n ? v : x)) });
+    commit(); if (k === 'shelves' || k === 'caps' || k === 'each') redraw(box); // les vins d'une clayette supprimée repassent dans « À ranger »
+  });
+  const redraw = (box) => { const open = $('details', box)?.open, i = +box.dataset.cellar; box.outerHTML = cellarEdit(S.state.cellars[i], i); const n = $('details', $(`[data-cellar="${i}"]`, d)); if (n && open) n.open = true; };
+  $('[data-cellars]', d).addEventListener('click', (e) => {
+    const b = e.target.closest('[data-multi]'); if (!b) return; const box = b.closest('[data-cellar]'), c = S.state.cellars[box.dataset.cellar], on = b.dataset.multi === '1'; if (on === !!c.temps.length) return;
+    L.setCellar(c, on ? { temps: c.caps.map(() => c.temp) } : { temps: [], temp: c.temps.find((t) => t != null) ?? c.temp }); commit(); redraw(box);
   });
   if (key) $('[data-credit]', d).onchange = (e) => {
     const v = L.parseNumber(e.target.value.replace('$', ''));
@@ -1220,6 +1274,7 @@ document.addEventListener('click', async (e) => {
   else if (s.rehold && !b.closest('.cal-sheet')) openHold(s.of, { edit: s.rehold });
   else if (s.unhold) { const w = wineById(s.of), old = w.holds; L.dropHold(w, s.unhold); closeAll(); commit(); openWine(w.id); toast('Réservation libérée', 'Annuler', () => { w.holds = old; closeAll(); commit(); }); }
   else if ('holds' in s) openHolds();
+  else if ('organize' in s) openOrganize(s.organize);
   else if (s.life) openLife(s.life);
   else if (s.wall !== undefined) { closeAll(); openWall(s.wall); }
   else if ('blind' in s) openBlind();

@@ -72,7 +72,7 @@ export function createCellar({ root, cellars, colors, reduced, onState }) {
   }
 
   /* ----- armoires ----- */
-  const sizes = cellars.map((c) => c.casier ? planRack(c.cap) : plan(Math.max(1, Math.round(c.cap / c.shelves.filter((s) => s.name).length)))), total = sizes.reduce((n, s) => n + s.W + 1.3, -0.98);
+  const sizes = cellars.map((c) => c.casier ? planRack(c.cap) : plan(Math.max(1, ...c.shelves.filter((s) => s.name).map((s) => s.cap)))), total = sizes.reduce((n, s) => n + s.W + 1.3, -0.98);
   let x0 = -total / 2;
   const cabs = cellars.map((c, ci) => {
     if (c.casier) return buildRack(c, sizes[ci]);

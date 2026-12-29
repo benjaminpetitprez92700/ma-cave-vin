@@ -30,7 +30,7 @@
   par le code ; `open3d()` dans `app.js` prépare les données et affiche le panneau du bas. Il faut WebGL ; sinon la liste des clayettes suffit.
 - Images de `www/img/` : bouteilles rendues avec Blender, fond de cave tiré d'un HDRI Poly Haven (licence CC0).
 - **Trois endroits fixes**, jamais « non précisé » : Cave cuisine (4 clayettes, 200 bouteilles), Cave salle (2 clayettes, 20) et Garage (casier sans
-  clayette : `shelves: 0`, 60 par défaut). Tailles modifiables dans les réglages. `cleanState()` envoie dans la cave cuisine toute bouteille sans cave connue ;
+  clayette : `shelves: 0`, 60 par défaut). Tailles et températures modifiables dans les réglages. `cleanState()` envoie dans la cave cuisine toute bouteille sans cave connue ;
   sans clayette, elle s'affiche dans « À ranger ».
 - L'IA ne remplace jamais en douce ce que l'utilisateur a tapé : elle propose, il accepte ou garde le sien (`propose()` dans `app.js`).
 - Dashboard : calculs dans `www/js/dash.js` (testés), graphiques SVG dans `www/js/charts.js`, assemblage par `drawDash()`. Chaque mouvement garde `paid` et `value` ;
@@ -60,3 +60,5 @@
 - Vie du millésime : `vintage.js` (météo réelle NOAA dans `climat.js`, généré par `tools/climat.py` ; faits marquants dans `annees.js`). Hors ligne, aucun appel à Claude.
 - Roue des arômes : `aroma.js`, arômes gardés dans `history[].aromas`, repris dans « Mes goûts ».
 - Mur des souvenirs : `wall3d.js`, bouteilles vides `img/bottles/e-*.webp` (`VIDE=1` dans `tools/bouteilles/`), photo du moment sous `h/<id du mouvement>`.
+- Organiser ma cave : `organize.js` (testé, sans IA) propose une clayette à chaque bouteille selon quatre façons de ranger ; rien ne bouge avant « Fait » (`applyMove`, annulable).
+  Réglages d'une cave par `L.setCellar` : `caps` (places par clayette, `cap` = total), `temp` (température unique) ou `temps` (une par clayette). La clayette 1 est en haut.
