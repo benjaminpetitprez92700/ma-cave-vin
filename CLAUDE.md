@@ -45,12 +45,12 @@
 - Réservations : `wine.holds`. Une bouteille réservée ne sort jamais dans « Surprends-moi » ni dans les conseils (`L.free`), et la sortir demande confirmation.
 - Formats : `wine.size` en cl, une fiche par format (75 par défaut).
 - `cellar.find(id)` (cave3d.js) ouvre la bonne clayette et allume la bouteille cherchée.
-- Intro : `www/js/intro.js` joue `img/intro.mp4` (rendu Blender, 7 s, sources et ordre des étapes dans `tools/intro/`) puis une vague de vin. Un toucher la passe, un souci mène droit à l'appli, réglage pour la couper.
+- Intro : `www/js/intro.js` joue `img/intro.mp4` (rendu Blender, 7 s, sources et ordre des étapes dans `tools/intro/`) puis une vague de vin. Musique originale `img/intro.mp3` (`tools/intro/musique.py`), réglable à part ; un navigateur peut la bloquer, le film continue en silence. Un toucher la passe, un souci mène droit à l'appli, réglage pour la couper.
 - Bouteilles : quatre formes (`L.bottleKind` : bordeaux, bourgogne, flûte, champenoise) habillées d'un rendu photo (`www/img/bottles/`, `v-*` = vignettes de la liste),
   lu dans l'espace de l'œil par `skin()` de `stage3d.js`. Pour les refaire : `tools/bouteilles/` (Blender `bpy`) : `shapes.py`, `bott.py <dossier> 300 60`, `skin.py <dossier> www/img/bottles`.
   Une bouteille réservée a une capsule violette partout dans la cave (`layout()` donne `held`).
 - Dates : `dateField()` (jour, mois, année tapés, l'année seule suffit pour une réservation) ; le calendrier `www/js/calendar.js` n'est qu'une aide derrière un bouton.
-  Benjamin ne veut pas de calendrier dans le dashboard : une simple liste des bouteilles réservées, avec date et type d'occasion (`L.OCCASIONS`).
+  Benjamin ne veut pas de calendrier dans le dashboard : une liste à lire de toutes les bouteilles déjà réservées, chacune avec sa date et sa raison (`holdPanel`).
 - À l'aveugle : questions et points dans `www/js/blind.js` (testé), scène `blind3d.js`, parties gardées dans `state.blinds`.
 - Tour de la carte : `tour()` de `map3d.js` lève jusqu'à trois bouteilles par vignoble, résumé affiché par `brief()`.
 - Photos : jusqu'à 8 par vin (`S.setShots` / `S.getShots`), une favorite sert d'affiche (seule lue par les listes). `S.crop` recadre, redresse et équilibre la lumière ;

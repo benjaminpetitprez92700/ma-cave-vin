@@ -1,6 +1,6 @@
 import * as L from './logic.js';
 import * as O from './organize.js';
-import { introOn, setIntro, introText } from './intro.js';
+import { introOn, setIntro, musicOn, setMusic, introText } from './intro.js';
 import * as S from './store.js';
 import * as AI from './ai.js';
 import * as D from './dash.js';
@@ -307,11 +307,13 @@ const holdList = () => {
   const all = L.allHolds(S.state);
   return all.length ? `<section class="group"><h2><span class="dot hold"></span>Réservées<small>${bottles(all.reduce((n, x) => n + x.h.qty, 0))}</small></h2><ul class="list">${all.slice(0, 5).map((x) => holdRow(x)).join('')}</ul>${all.length > 5 ? `<button class="btn wide" data-holds>Voir les ${all.length} réservations</button>` : ''}</section>` : '';
 };
-// Dans le dashboard : la simple liste des bouteilles de côté, avec leur date et leur occasion.
+// Dans le dashboard : toutes les bouteilles déjà de côté, chacune avec sa date et sa raison. Une liste à lire, rien d'autre.
 const holdPanel = () => {
-  const all = L.allHolds(S.state), n = all.reduce((t, x) => t + x.h.qty, 0), max = 8;
-  return `<section class="panel wide holds-panel"><div class="panel-top"><h2>Bouteilles réservées${n ? `<small>${n}</small>` : ''}</h2><button class="btn small" data-holds>${all.length ? 'Gérer' : 'Réserver'}</button></div>
-    ${all.length ? `<ul class="hold-lines">${all.slice(0, max).map(({ w, h }) => `<li><button data-wine="${w.id}"><i class="dot hold"></i><span><b>${esc(L.fullName(w))}${h.qty > 1 ? ` × ${h.qty}` : ''}</b><small>${esc([L.OCCASIONS[h.type], h.label !== L.OCCASIONS[h.type] && h.label].filter(Boolean).join(' · '))}</small></span><time>${h.date ? `${esc(holdDay(h.date).replace(/^en /, ''))}<small>${esc(holdWhen(h).split(', ').slice(1).join(', '))}</small>` : 'Sans date'}</time></button></li>`).join('')}</ul>${all.length > max ? `<button class="btn wide" data-holds>Voir les ${all.length} réservations</button>` : ''}` : '<p class="hint">Mets une bouteille de côté pour un anniversaire, une naissance ou un mariage, même dans vingt ans.</p>'}</section>`;
+  const all = L.allHolds(S.state), n = all.reduce((t, x) => t + x.h.qty, 0);
+  const why = (h) => { const t = L.OCCASIONS[h.type]; return h.label === 'Réservée' && !t ? 'Raison non précisée' : `${esc(h.label)}${t && !L.fold(h.label).includes(L.fold(t)) ? `<small>${t}</small>` : ''}`; };
+  return `<section class="panel wide holds-panel"><h2>Bouteilles réservées${n ? `<small>${n}</small>` : ''}</h2>
+    ${all.length ? `<ul class="hold-lines">${all.map(({ w, h }) => `<li><button data-wine="${w.id}">${bottle(w)}<span class="what"><b>${esc(L.fullName(w))}${h.qty > 1 ? ` × ${h.qty}` : ''}</b><span class="line"><i>Date</i><span>${h.date ? `${esc(holdDay(h.date).replace(/^en /, ''))}<small>${esc(holdWhen(h).split(', ').slice(1).join(', '))}</small>` : 'Sans date'}</span></span><span class="line"><i>Raison</i><span>${why(h)}</span></span></span></button></li>`).join('')}</ul>` : '<p class="hint">Aucune bouteille réservée pour le moment. Elles s’afficheront ici avec leur date et la raison.</p>'}
+    <button class="btn wide" data-holds>${all.length ? 'Modifier les réservations' : 'Réserver une bouteille'}</button></section>`;
 };
 const logRow = (h, inWine) => `<li><button data-log="${h.id}"><span class="log-n ${h.type}">${h.type === 'in' ? '+' : '−'}${h.qty}</span>
   <span><b>${esc(inWine ? (h.type === 'in' ? 'Entrée en cave' : L.REASONS[h.reason] || 'Sortie') : h.label)}</b><small>${dateFr(h.date)}${inWine || h.type === 'in' ? '' : ` · ${L.REASONS[h.reason] || 'Sortie'}`}</small>${stars(h.rating)}${h.note ? `<q>${esc(h.note)}</q>` : ''}</span></button></li>`;
@@ -1200,11 +1202,12 @@ function openBackup() {
       <div class="actions"><button class="btn" data-setkey>Changer la clé</button><button class="btn danger-txt" data-rmkey>Retirer la clé</button></div>`
     : `<p>Connecte Claude pour remplir tes fiches à partir d'une photo et trouver le bon vin pour ton repas.</p><button class="btn wide" data-setkey>Connecter Claude</button>`}
     <h3>Mes caves</h3><div data-cellars>${S.state.cellars.map(cellarEdit).join('')}</div>
-    <h3>Ouverture</h3><label class="check"><input type="checkbox" data-intro${introOn() ? ' checked' : ''}><span>Jouer l'animation d'entrée</span></label>
+    <h3>Ouverture</h3><label class="check"><input type="checkbox" data-intro${introOn() ? ' checked' : ''}><span>Jouer l'animation d'entrée</span></label><label class="check"><input type="checkbox" data-music${musicOn() ? ' checked' : ''}><span>Avec la musique</span></label>
     <h3>Sauvegarde</h3><p>Ta cave est enregistrée seulement sur cet appareil. Garde une copie de temps en temps, surtout avant de changer de téléphone ou de désinstaller l'appli.</p>
     <button class="btn main wide" data-exp${S.state.wines.length ? '' : ' disabled'}>Exporter ma cave</button><p class="hint">Un fichier avec tes vins, tes photos et ton journal, à envoyer par mail ou à ranger dans ton Drive.</p>
     <label class="btn wide">Importer une sauvegarde<input type="file" hidden></label><p class="hint">La sauvegarde remplace la cave de cet appareil.</p>`);
   $('[data-intro]', d).onchange = (e) => setIntro(e.target.checked);
+  $('[data-music]', d).onchange = (e) => setMusic(e.target.checked);
   $('[data-cellars]', d).addEventListener('change', (e) => {
     const i = e.target, box = i.closest('[data-cellar]'), c = S.state.cellars[box.dataset.cellar], k = i.dataset.set, n = +i.dataset.n; if (!k) return;
     if (k === 'name') {
