@@ -13,11 +13,13 @@ export const STATUS = {
 };
 export const REASONS = { bue: 'Bue', offerte: 'Offerte', autre: 'Autre' };
 
-export const CELLARS = ['Cave cuisine', 'Cave salle']; // au départ ; modifiables dans les réglages
+// Les deux caves : nom, nombre de clayettes et place totale se changent dans les réglages, pas leur nombre.
+export const CELLARS = [{ name: 'Cave cuisine', shelves: 4, cap: 200 }, { name: 'Cave salle', shelves: 2, cap: 20 }];
+const defaults = () => CELLARS.map((c) => ({ ...c }));
 
 let seq = 0;
 export const newId = () => Date.now().toString(36) + (seq++).toString(36) + Math.random().toString(36).slice(2, 7);
-export const emptyState = () => ({ version: 1, wines: [], history: [], meals: [], cellars: [...CELLARS] });
+export const emptyState = () => ({ version: 1, wines: [], history: [], meals: [], cellars: defaults() });
 // Champs que l'IA peut remplir. On garde ce qu'elle a écrit (wine.ai) pour ne remplacer que ça quand on lui redemande.
 export const AI_FIELDS = ['name', 'producer', 'vintage', 'region', 'grapes', 'description', 'food', 'aging', 'serving', 'from', 'to'];
 
@@ -39,14 +41,16 @@ export function parseYear(v) {
   return n !== null && Number.isInteger(n) && n >= 1800 && n <= 2200 ? n : null;
 }
 const count = (v) => Math.min(9999, Math.max(0, Math.floor(Number(v)) || 0));
-const uniq = (names) => [...new Map(names.filter(Boolean).map((n) => [fold(n), n])).values()];
 const placeKey = (p) => fold(p.rack) + '\u0000' + fold(p.shelf);
+
+// « Clayette 03 », « layette 3 » et « 3 » désignent la même.
+export const cleanShelf = (v) => /^(?:c?layettes?)?\s*0*(\d{1,3})$/i.exec(text(v, 40))?.[1] ?? text(v, 40);
 
 // Regroupe les lignes qui désignent le même endroit et retire celles qui sont vides.
 export function cleanPlaces(places) {
   const map = new Map();
   for (const p of Array.isArray(places) ? places : []) {
-    const q = { rack: text(p?.rack, 40), shelf: text(p?.shelf, 40), qty: count(p?.qty) };
+    const q = { rack: text(p?.rack, 40), shelf: cleanShelf(p?.shelf), qty: count(p?.qty) };
     if (!q.qty) continue;
     const k = placeKey(q);
     if (map.has(k)) map.get(k).qty += q.qty; else map.set(k, q);
@@ -72,6 +76,18 @@ export function cleanWine(w) {
   };
 }
 
+// Toujours exactement deux caves. Les anciennes sauvegardes n'avaient que des noms.
+function cleanCellars(raw) {
+  const out = [];
+  for (const c of [...(Array.isArray(raw) ? raw : []), ...CELLARS]) {
+    const name = text(c?.name ?? c, 40), base = CELLARS[out.length];
+    if (!name || !base || out.some((x) => fold(x.name) === fold(name))) continue;
+    const shelves = Math.min(12, count(c?.shelves)) || base.shelves;
+    out.push({ name, shelves, cap: Math.max(shelves, Math.min(2000, count(c?.cap)) || base.cap) });
+  }
+  return out;
+}
+
 // Relit une cave venue d'une sauvegarde. Renvoie null si ce n'en est pas une.
 export function cleanState(raw) {
   if (!raw || !Array.isArray(raw.wines)) return null;
@@ -83,25 +99,29 @@ export function cleanState(raw) {
     color: Object.hasOwn(COLORS, h.color) ? h.color : 'autre', type: h.type === 'in' ? 'in' : 'out',
     reason: Object.hasOwn(REASONS, h.reason) ? h.reason : '', qty: count(h.qty) || 1,
     date: /^\d{4}-\d\d-\d\d$/.test(h.date) ? h.date : today(), rating: Math.min(5, count(h.rating)),
-    note: text(h.note, 2000), rack: text(h.rack, 40), shelf: text(h.shelf, 40), at: Number(h.at) || 0,
+    note: text(h.note, 2000), rack: text(h.rack, 40), shelf: cleanShelf(h.shelf), at: Number(h.at) || 0,
   }));
   const meals = (Array.isArray(raw.meals) ? raw.meals : []).filter((m) => m && typeof m === 'object' && text(m.meal, 300)).slice(-20).map((m) => ({
     meal: text(m.meal, 300), at: Number(m.at) || 0, advice: text(m.advice, 1000),
     picks: (Array.isArray(m.picks) ? m.picks : []).slice(0, 3).map((p) => ({ wineId: text(p?.wineId, 60), why: text(p?.why, 1000), serving: text(p?.serving, 200) })),
   }));
-  const cellars = Array.isArray(raw.cellars) ? uniq(raw.cellars.map((c) => text(c, 40))) : [...CELLARS];
+  const cellars = cleanCellars(raw.cellars), first = cellars.find((c) => fold(c.name).includes('cuisine')) || cellars[0];
+  // Une bouteille est toujours dans l'une des deux caves : sans cave connue, elle va dans celle de la cuisine.
+  const known = (rack) => (cellars.find((c) => fold(c.name) === fold(rack)) || first).name;
+  for (const w of wines) w.places = cleanPlaces(w.places.map((p) => ({ ...p, rack: known(p.rack) })));
+  for (const h of history) h.rack = known(h.rack);
   return { version: 1, wines, history, meals, cellars };
 }
 
 export const qty = (w) => w.places.reduce((n, p) => n + p.qty, 0);
 export const qtyIn = (w, rack) => (rack ? w.places.reduce((n, p) => n + (fold(p.rack) === fold(rack) ? p.qty : 0), 0) : qty(w));
-// Les caves déclarées, plus celles qui contiennent encore des bouteilles.
-export const cellarNames = (state) => uniq([...state.cellars, ...state.wines.flatMap((w) => w.places.map((p) => p.rack))]);
+export const cellarNames = (state) => state.cellars.map((c) => c.name);
+export const cellarOf = (state, name) => state.cellars.find((c) => fold(c.name) === fold(name)) || state.cellars[0];
 export function renameCellar(state, from, to) {
   to = text(to, 40);
   if (!to || (fold(to) !== fold(from) && cellarNames(state).some((c) => fold(c) === fold(to)))) return false;
   const is = (x) => fold(x) === fold(from);
-  state.cellars = uniq(cellarNames(state).map((c) => (is(c) ? to : c)));
+  for (const c of state.cellars) if (is(c.name)) c.name = to;
   for (const w of state.wines) for (const p of w.places) if (is(p.rack)) p.rack = to;
   for (const h of state.history) if (is(h.rack)) h.rack = to;
   return true;
@@ -158,7 +178,7 @@ export function addBottles(state, wineId, place, n, extra = {}) {
   n = count(n);
   if (!w || !n) return null;
   w.places = cleanPlaces([...w.places, { ...place, qty: n }]);
-  const e = entry(w, 'in', n, { rack: text(place.rack, 40), shelf: text(place.shelf, 40) }, extra);
+  const e = entry(w, 'in', n, { rack: text(place.rack, 40), shelf: cleanShelf(place.shelf) }, extra);
   state.history.push(e);
   return e;
 }
@@ -189,18 +209,27 @@ export function undo(state, entryId) {
   return true;
 }
 
-export function racks(wines) {
-  const map = new Map();
-  const cmp = (a, b) => (!a.name - !b.name) || a.name.localeCompare(b.name, 'fr', { numeric: true });
-  for (const w of wines) for (const p of w.places) {
-    const rk = fold(p.rack), sk = fold(p.shelf);
-    if (!map.has(rk)) map.set(rk, { name: p.rack, qty: 0, shelves: new Map() });
-    const r = map.get(rk);
-    if (!r.shelves.has(sk)) r.shelves.set(sk, { name: p.shelf, qty: 0, items: [] });
-    const s = r.shelves.get(sk);
-    r.qty += p.qty; s.qty += p.qty; s.items.push({ wine: w, qty: p.qty });
-  }
-  return [...map.values()].sort(cmp).map((r) => ({ ...r, shelves: [...r.shelves.values()].sort(cmp) }));
+const inShelf = (c, shelf) => Array.from({ length: c.shelves }, (_, i) => String(i + 1)).includes(shelf);
+// Les deux caves, avec toutes leurs clayettes (même vides). Ce qui n'a pas de clayette valable va dans « À ranger ».
+export function layout(state) {
+  return state.cellars.map((c) => {
+    const room = Math.round(c.cap / c.shelves);
+    const shelves = Array.from({ length: c.shelves }, (_, i) => ({ name: String(i + 1), label: `Clayette ${i + 1}`, cap: room, qty: 0, items: [] }));
+    const rest = { name: '', label: 'À ranger', cap: 0, qty: 0, items: [] };
+    for (const w of state.wines) for (const p of w.places) {
+      if (fold(p.rack) !== fold(c.name)) continue;
+      const s = shelves.find((x) => x.name === p.shelf) || rest, same = s.items.find((x) => x.wine === w);
+      s.qty += p.qty; if (same) same.qty += p.qty; else s.items.push({ wine: w, qty: p.qty });
+    }
+    if (rest.qty) shelves.push(rest);
+    return { ...c, qty: shelves.reduce((n, x) => n + x.qty, 0), shelves };
+  });
+}
+// Range dans une clayette tout ce qu'un vin a « à ranger » dans cette cave.
+export function tidy(state, wineId, cellar, shelf) {
+  const w = state.wines.find((x) => x.id === wineId), c = cellarOf(state, cellar);
+  for (const p of w.places) if (fold(p.rack) === fold(c.name) && !inShelf(c, p.shelf)) p.shelf = shelf;
+  w.places = cleanPlaces(w.places);
 }
 
 export function stats(state, year = new Date().getFullYear()) {

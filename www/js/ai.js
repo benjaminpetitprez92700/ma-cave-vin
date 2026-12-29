@@ -102,7 +102,7 @@ const SCHEMA = { type: 'object', additionalProperties: false, required: Object.k
 export async function identify({ photos, known, signal }) {
   const content = photos.map((p) => ({ type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: p.split(',')[1] } }));
   const facts = Object.entries(known).filter(([, v]) => v).map(([k, v]) => `- ${k} : ${v}`).join('\n');
-  content.push({ type: 'text', text: `${photos.length ? `${photos.length > 1 ? 'Ces photos montrent' : 'Cette photo montre'} ma bouteille.` : "Je n'ai pas de photo."}${facts ? `\nCe que j'ai déjà noté (à respecter) :\n${facts}` : ''}\nNous sommes en ${new Date().getFullYear()}. Remplis la fiche.` });
+  content.push({ type: 'text', text: `${photos.length ? `${photos.length > 1 ? 'Ces photos montrent' : 'Cette photo montre'} ma bouteille.` : "Je n'ai pas de photo."}${facts ? `\nCe que j'ai déjà noté (sers-t'en comme indice ; si la bouteille montre autre chose ou si c'est mal écrit, donne la bonne version, je choisirai) :\n${facts}` : ''}\nNous sommes en ${new Date().getFullYear()}. Remplis la fiche.` });
   const data = await call({ system: SYSTEM, content, schema: SCHEMA, signal });
   if (!data.found) throw new AiError('notfound', data.check || "Je n'ai pas reconnu de bouteille de vin. Reprends l'étiquette de face, bien éclairée.");
   return data;

@@ -79,7 +79,7 @@ test('deux caves', () => {
   assert.equal(L.qtyIn(w, 'cave salle'), 3); assert.equal(L.search([w], { rack: 'Autre' }).length, 0);
   assert.equal(L.renameCellar(s, 'Cave salle', 'Cave cuisine'), false);
   assert.equal(L.renameCellar(s, 'Cave salle', 'Salon'), true);
-  assert.deepEqual([s.cellars, w.places[0].rack], [['Cave cuisine', 'Salon'], 'Salon']);
+  assert.deepEqual([L.cellarNames(s), w.places[0].rack], [['Cave cuisine', 'Salon'], 'Salon']);
   assert.deepEqual(L.cleanState({ wines: [] }).cellars, L.CELLARS);
 });
 test('sw.js liste tous les fichiers de www', () => {
@@ -88,4 +88,19 @@ test('sw.js liste tous les fichiers de www', () => {
     .map((f) => `${f.parentPath}/${f.name}`.replaceAll('//', '/').slice(root.pathname.length)).filter((f) => !/^sw\.js$|LICENSE/.test(f));
   const sw = readFileSync(new URL('sw.js', root), 'utf8');
   for (const f of files) assert.ok(sw.includes(`'${f}'`), `${f} manque dans FILES (www/sw.js)`);
+});
+test('toujours deux caves, et rien sans cave', () => {
+  const s = L.cleanState({ cellars: ['Cave cuisine', 'Cave salle', 'Cave 3'], wines: [
+    { id: 'a', name: 'A', places: [{ rack: '', shelf: 'Clayette 2', qty: 3 }, { rack: 'Cave cuisine', shelf: '2', qty: 1 }, { rack: 'Cave 3', qty: 2 }, { rack: 'cave salle', shelf: '1', qty: 4 }] },
+    { id: 'b', name: 'B', places: [{ qty: 5 }] }], history: [{ id: 'h', wineId: 'b', type: 'out', qty: 1 }] });
+  assert.deepEqual(s.cellars, L.CELLARS);
+  assert.deepEqual(s.wines[0].places, [{ rack: 'Cave cuisine', shelf: '2', qty: 4 }, { rack: 'Cave cuisine', shelf: '', qty: 2 }, { rack: 'Cave salle', shelf: '1', qty: 4 }]);
+  L.undo(s, 'h'); assert.deepEqual(s.wines[1].places, [{ rack: 'Cave cuisine', shelf: '', qty: 6 }]);
+  const [c, r] = L.layout(s);
+  assert.deepEqual([c.qty, c.cap, c.shelves.map((x) => [x.name, x.qty, x.cap])], [12, 200, [['1', 0, 50], ['2', 4, 50], ['3', 0, 50], ['4', 0, 50], ['', 8, 0]]]);
+  assert.deepEqual([r.qty, r.shelves.map((x) => [x.qty, x.cap])], [4, [[4, 10], [0, 10]]]);
+  L.tidy(s, 'b', 'Cave cuisine', '3'); L.tidy(s, 'a', 'Cave cuisine', '2');
+  assert.deepEqual(L.layout(s)[0].shelves.map((x) => x.qty), [0, 6, 6, 0]);
+  assert.deepEqual(L.cleanState(JSON.parse(JSON.stringify(s))), s);
+  s.cellars[0].shelves = 2; assert.equal(L.layout(s)[0].shelves.at(-1).qty, 6);
 });
