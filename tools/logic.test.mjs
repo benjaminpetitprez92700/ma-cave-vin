@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import * as L from '../www/js/logic.js';
+import * as D from '../www/js/dash.js';
 
 const wine = (o = {}) => L.cleanWine({ name: 'Test', color: 'rouge', vintage: 2018, ...o });
 const cave = (...wines) => ({ ...L.emptyState(), wines });
@@ -75,11 +76,11 @@ test("ce que l'IA a trouvé survit à une sauvegarde", () => {
 });
 test('deux caves', () => {
   const w = wine({ places: [{ rack: 'Cave salle', shelf: '2', qty: 3 }, { rack: 'Cave cuisine', qty: 1 }] }), s = cave(w);
-  assert.deepEqual(L.cellarNames(s), ['Cave cuisine', 'Cave salle']);
+  assert.deepEqual(L.cellarNames(s), ['Cave cuisine', 'Cave salle', 'Garage']);
   assert.equal(L.qtyIn(w, 'cave salle'), 3); assert.equal(L.search([w], { rack: 'Autre' }).length, 0);
   assert.equal(L.renameCellar(s, 'Cave salle', 'Cave cuisine'), false);
   assert.equal(L.renameCellar(s, 'Cave salle', 'Salon'), true);
-  assert.deepEqual([L.cellarNames(s), w.places[0].rack], [['Cave cuisine', 'Salon'], 'Salon']);
+  assert.deepEqual([L.cellarNames(s), w.places[0].rack], [['Cave cuisine', 'Salon', 'Garage'], 'Salon']);
   assert.deepEqual(L.cleanState({ wines: [] }).cellars, L.CELLARS);
 });
 test('sw.js liste tous les fichiers de www', () => {
@@ -89,8 +90,8 @@ test('sw.js liste tous les fichiers de www', () => {
   const sw = readFileSync(new URL('sw.js', root), 'utf8');
   for (const f of files) assert.ok(sw.includes(`'${f}'`), `${f} manque dans FILES (www/sw.js)`);
 });
-test('toujours deux caves, et rien sans cave', () => {
-  const s = L.cleanState({ cellars: ['Cave cuisine', 'Cave salle', 'Cave 3'], wines: [
+test('toujours les mêmes endroits, et rien sans cave', () => {
+  const s = L.cleanState({ cellars: ['Cave cuisine', 'Cave salle'], wines: [
     { id: 'a', name: 'A', places: [{ rack: '', shelf: 'Clayette 2', qty: 3 }, { rack: 'Cave cuisine', shelf: '2', qty: 1 }, { rack: 'Cave 3', qty: 2 }, { rack: 'cave salle', shelf: '1', qty: 4 }] },
     { id: 'b', name: 'B', places: [{ qty: 5 }] }], history: [{ id: 'h', wineId: 'b', type: 'out', qty: 1 }] });
   assert.deepEqual(s.cellars, L.CELLARS);
@@ -110,4 +111,32 @@ test('le journal suit le nouveau nom', () => {
   Object.assign(w, { name: 'Belle Époque', color: 'bulles' });
   assert.deepEqual([L.cleanState(s).history[0].label, L.cleanState(s).history[0].color], ['Belle Époque', 'bulles']);
   s.wines = []; L.relabel(s.history, w); assert.equal(L.cleanState(s).history[0].label, 'Belle Époque');
+});
+test('le garage est un casier sans clayette', () => {
+  const s = L.cleanState({ wines: [{ id: 'a', name: 'A', places: [{ rack: 'garage', shelf: '3', qty: 2 }, { rack: 'Garage', qty: 1 }] }] });
+  assert.deepEqual(s.wines[0].places, [{ rack: 'Garage', shelf: '', qty: 3 }]);
+  const g = L.layout(s)[2]; assert.deepEqual([g.casier, g.qty, g.cap, g.shelves.length, g.shelves[0].qty], [true, 3, 60, 1, 3]);
+  assert.equal(L.placeName(s.wines[0].places[0]), 'Garage');
+});
+test('périodes du dashboard', () => {
+  const w = D.periods('semaine', 0, '2026-12-29'), m = D.periods('mois', 0, '2026-12-29'), y = D.periods('annee', 0, '2026-12-29');
+  assert.deepEqual([w.length, w[11].start, w[11].end, w[10].end], [12, '2026-12-28', '2027-01-03', '2026-12-27']);
+  assert.deepEqual([m[0].start, m[11].end, m[1].start, m[11].title], ['2026-01-01', '2026-12-31', '2026-02-01', 'Ce mois-ci']);
+  assert.deepEqual(y.map((x) => x.label), ['2022', '2023', '2024', '2025', '2026']);
+  assert.deepEqual(D.periods('mois', 1, '2026-12-29')[11].start, '2025-12-01');
+  for (const g of ['semaine', 'mois', 'annee']) { const all = [...D.periods(g, 1, '2026-03-31'), ...D.periods(g, 0, '2026-03-31')]; for (let i = 1; i < all.length; i++) assert.equal(new Date(all[i].start) - new Date(all[i - 1].end), 864e5); }
+});
+test('mouvements, évolution et gains', () => {
+  const t = L.today(), d = new Date(), y = d.getFullYear();
+  const s = L.cleanState({ wines: [{ id: 'a', name: 'A', price: 10, priceLow: 12, priceHigh: 18, places: [{ qty: 4 }] }, { id: 'b', name: 'B', price: 30, now: 25, places: [{ qty: 2 }] }, { id: 'c', name: 'C', places: [{ qty: 1 }] }],
+    history: [{ wineId: 'a', type: 'in', qty: 6, date: `${y - 1}-05-01` }, { wineId: 'a', type: 'out', reason: 'bue', qty: 2, date: t }, { wineId: 'b', type: 'in', qty: 2, date: t }, { wineId: 'c', type: 'in', qty: 1, date: t }] });
+  const ps = D.periods('annee'), f = D.flow(s.history, ps[4]);
+  assert.deepEqual([f.in, f.out, f.drunk, f.bought, f.boughtNo, f.drank], [3, 2, 2, 60, 1, 20]);
+  assert.deepEqual(D.evolution(s, ps).map((e) => [e.bottles, e.value, e.cost]), [[0, 0, 0], [0, 0, 0], [0, 0, 0], [6, 90, 60], [7, 110, 100]]);
+  const g = D.gains(s); assert.deepEqual([g.value, g.cost, g.gain, g.covered, g.unknown, g.rows.map((r) => r.gain)], [110, 100, 10, 6, 1, [20, -10]]);
+  const a = s.wines[0]; assert.deepEqual(a.quotes.map((q) => q.v), [15]);
+  a.priceLow = a.priceHigh = 20; L.track(a, Date.now() + 5 * 864e5); assert.deepEqual(a.quotes.map((q) => q.v), [15, 20]); assert.equal(D.unitAt(a, t), 15);
+  assert.deepEqual(L.cleanState(JSON.parse(JSON.stringify(s))), s);
+  const due = D.deadlines(L.cleanState({ wines: [{ to: y + 1, places: [{ qty: 3 }] }, { to: y - 2, places: [{ qty: 1 }] }, { places: [{ qty: 5 }], color: 'autre' }] }));
+  assert.deepEqual([due.rows[0].qty, due.rows[2].qty, due.none], [1, 3, 5]);
 });

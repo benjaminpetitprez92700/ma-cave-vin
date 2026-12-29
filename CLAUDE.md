@@ -29,6 +29,10 @@
 - Cave virtuelle : `www/js/cave3d.js` (Three.js r170 vendorisé, chargé seulement quand on l'ouvre). Bouteilles, armoires et étiquettes sont fabriquées
   par le code ; `open3d()` dans `app.js` prépare les données et affiche le panneau du bas. Il faut WebGL ; sinon la liste des clayettes suffit.
 - Images de `www/img/` : bouteilles rendues avec Blender, fond de cave tiré d'un HDRI Poly Haven (licence CC0).
-- **Toujours deux caves**, jamais « non précisée » : Cave cuisine (4 clayettes, 200 bouteilles) et Cave salle (2 clayettes, 20 bouteilles). Tailles modifiables
-  dans les réglages. `cleanState()` envoie dans la cave cuisine toute bouteille sans cave connue ; sans clayette, elle s'affiche dans « À ranger ».
+- **Trois endroits fixes**, jamais « non précisé » : Cave cuisine (4 clayettes, 200 bouteilles), Cave salle (2 clayettes, 20) et Garage (casier sans
+  clayette : `shelves: 0`, 60 par défaut). Tailles modifiables dans les réglages. `cleanState()` envoie dans la cave cuisine toute bouteille sans cave connue ;
+  sans clayette, elle s'affiche dans « À ranger ».
 - L'IA ne remplace jamais en douce ce que l'utilisateur a tapé : elle propose, il accepte ou garde le sien (`propose()` dans `app.js`).
+- Dashboard : calculs dans `www/js/dash.js` (testés), graphiques SVG dans `www/js/charts.js`, assemblage par `drawDash()`. Chaque mouvement garde `paid` et `value` ;
+  chaque vin garde ses relevés de valeur (`quotes`), ce qui permet la courbe et les gains.
+- Le solde du compte Claude n'est pas lisible avec une clé API : l'utilisateur le recopie, l'appli en retire ses dépenses (`getCredit()`).

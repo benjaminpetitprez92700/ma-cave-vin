@@ -16,6 +16,14 @@ const LOOK = {
   bulles: { glass: 0x10260f, foil: 0xc9a24a, metal: 0.9 }, moelleux: { glass: 0xb8741a, foil: 0x3a2412, metal: 0.5 }, autre: { glass: 0x1c1d20, foil: 0x33343a, metal: 0.6 },
 };
 
+// Casier du garage : une grille en bois, une bouteille par case.
+const CELL = 0.96;
+function planRack(cap) {
+  const cols = Math.min(14, Math.max(3, Math.round(Math.sqrt(cap * 1.2)))), rows = Math.ceil(cap / cols), slots = [];
+  for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) slots.push({ x: (c - (cols - 1) / 2) * CELL, y: r * CELL + 0.09 + R, d: 0 });
+  return { rack: true, slots, cols, rows, W: cols * CELL + 0.12, D: 2.7, top: 0 };
+}
+
 function canvas(w, h, draw) {
   const c = document.createElement('canvas');
   c.width = w; c.height = h; draw(c.getContext('2d'), w, h);
@@ -127,10 +135,33 @@ export function createCellar({ root, cellars, colors, reduced, onState }) {
     return g;
   }
 
+  // chaque vin est visible au moins une fois, puis on complète avec les quantités
+  const spread = (items, max) => {
+    const list = items.slice(0, max); let room = max - list.length;
+    return list.flatMap((x) => { const more = Math.min(room, x.qty - 1); room -= more; return Array(more + 1).fill(x.wine); });
+  };
+  function buildRack(c, { slots, cols, rows, W, D }) {
+    const g = new T.Group(), H = rows * CELL + 0.12, s = c.shelves[0];
+    g.position.x = x0 + W / 2 + 0.16; x0 += W + 1.3; scene.add(g);
+    for (const z of [-D / 2 + 0.3, D / 2 - 0.3]) {
+      for (let k = 0; k <= cols; k++) mesh(box, M.wood, g, (k - cols / 2) * CELL, H / 2, z, 0.1, H, 0.16);
+      for (let k = 0; k <= rows; k++) mesh(box, M.wood, g, 0, k * CELL + 0.045, z + 0.02, W, 0.09, 0.18);
+    }
+    for (const x of [-W / 2, W / 2]) for (let k = 0; k <= rows; k += rows) mesh(box, M.wood, g, x, k * CELL + 0.05, 0, 0.1, 0.12, D - 0.4);
+    const pt = plateTexture(c.name, `${s.qty} / ${c.cap}`); textures.push(pt);
+    mesh(box, [M.steel, M.steel, M.steel, M.steel, new T.MeshBasicMaterial({ map: pt, color: 0xcccccc }), M.steel], g, 0, H + 0.3, D / 2 - 0.3, 2.9, 0.45, 0.06, false);
+    const lamps = [-1, 1].map((k) => { const l = new T.PointLight(0xffd0a0, 0, H * 2 + 6, 1.4); l.position.set(k * W * 0.35, H * 0.8, D / 2 + 3); g.add(l); return l; });
+    const bottles = spread(s.items, slots.length).map((w, k) => {
+      const b = makeBottle(w); b.rotation.x = Math.PI / 2; b.position.set(slots[k].x, slots[k].y, -1.55); b.userData.home = b.position.clone(); g.add(b); return b;
+    });
+    return { ...c, g, door: null, H, W, D, top: 0, led: M.led.clone(), lamps, shelves: [{ ...s, g, bottles }] };
+  }
+
   /* ----- armoires ----- */
-  const sizes = cellars.map((c) => plan(Math.max(1, Math.round(c.cap / c.shelves.filter((s) => s.name).length)))), total = sizes.reduce((n, s) => n + s.W + 1.3, -0.98);
+  const sizes = cellars.map((c) => c.casier ? planRack(c.cap) : plan(Math.max(1, Math.round(c.cap / c.shelves.filter((s) => s.name).length)))), total = sizes.reduce((n, s) => n + s.W + 1.3, -0.98);
   let x0 = -total / 2;
   const cabs = cellars.map((c, ci) => {
+    if (c.casier) return buildRack(c, sizes[ci]);
     const { slots, W, D: DEPTH, ROW, top } = sizes[ci], n = c.shelves.length, H = n * ROW + 0.4, g = new T.Group();
     g.position.x = x0 + W / 2 + 0.16; x0 += W + 1.3; scene.add(g);
     const t = 0.16, w2 = W / 2 + t / 2;
@@ -149,10 +180,7 @@ export function createCellar({ root, cellars, colors, reduced, onState }) {
       mesh(box, M.wood, sg, 0, 0.03, DEPTH / 2 - 0.42, W - 0.2, 0.24, 0.12);
       const pt = plateTexture(s.label, s.qty ? String(s.qty) : 'vide'); textures.push(pt);
       mesh(box, [M.steel, M.steel, M.steel, M.steel, new T.MeshBasicMaterial({ map: pt, color: 0xcccccc }), M.steel], sg, 0, 0.03, DEPTH / 2 - 0.345, 1.92, 0.3, 0.03, false);
-      // chaque vin est visible au moins une fois, puis on complète avec les quantités
-      const list = s.items.slice(0, slots.length).map((x) => x.wine);
-      let room = slots.length - list.length;
-      const all = list.flatMap((w) => { const more = Math.min(room, s.items.find((x) => x.wine === w).qty - 1); room -= more; return Array(more + 1).fill(w); });
+      const all = spread(s.items, slots.length);
       const first = slots.filter((o) => o.y < 0.5 && !o.d).length;
       const bottles = all.map((w, k) => {
         const o = slots[k], b = makeBottle(w);
@@ -163,6 +191,8 @@ export function createCellar({ root, cellars, colors, reduced, onState }) {
     });
     return { ...c, g, door, H, W, D: DEPTH, top, led, lamps, shelves };
   });
+  const portrait = () => cam.aspect < 1.05 && cabs.length > 2;
+  let near = 0; // sur un téléphone, une armoire à la fois : on glisse pour passer à l'autre
   const maxD = Math.max(...cabs.map((c) => c.D));
   const floor = mesh(new T.PlaneGeometry(80, 40), new T.MeshStandardMaterial({ color: 0x1a100c, roughness: 0.95, metalness: 0, transparent: true, opacity: 0.6 }), scene, 0, -0.17, 0); floor.rotation.x = -Math.PI / 2;
   const maxH = Math.max(...cabs.map((c) => c.H));
@@ -187,9 +217,10 @@ export function createCellar({ root, cellars, colors, reduced, onState }) {
   /* ----- points de vue ----- */
   const fit = (w, h) => { const v = Math.tan((cam.fov * Math.PI) / 360); return Math.max(h / (2 * v), w / (2 * v * cam.aspect)); };
   const VIEWS = {
-    home: () => { return [new T.Vector3(0, maxH * 0.62, maxD / 2 + fit(total + 0.5, maxH * 1.25)), new T.Vector3(0, maxH * 0.42, 0)]; },
+    home: () => { if (portrait()) { const c = cabs[near]; return [new T.Vector3(c.g.position.x + 0.8, c.H * 0.62, c.D / 2 + fit(c.W + 2.6, c.H * 1.3)), new T.Vector3(c.g.position.x, c.H * 0.42, 0)]; } return [new T.Vector3(0, maxH * 0.62, maxD / 2 + fit(total + 0.5, maxH * 1.25)), new T.Vector3(0, maxH * 0.42, 0)]; },
     open: () => { const c = cabs[cab]; return [new T.Vector3(c.g.position.x + 1.2, c.H * 0.62, c.D / 2 + fit(c.W + 0.9, c.H * 1.18)), new T.Vector3(c.g.position.x, c.H * 0.48, 0)]; },
-    shelf: () => { const c = cabs[cab], y = c.shelves[shelf].g.position.y, d = fit(c.W + 0.6, 4.6), z = c.D * 1.2 - 3.25; return [new T.Vector3(c.g.position.x, y + c.top + d * 0.74, z + 0.65 + d * 0.68), new T.Vector3(c.g.position.x, y + 0.1, z)]; },
+    rack: () => { const c = cabs[cab]; return [new T.Vector3(c.g.position.x + 1.1, c.H * 0.66, c.D / 2 + fit(c.W + 0.8, c.H * 1.15)), new T.Vector3(c.g.position.x, c.H * 0.46, 0)]; },
+    shelf: () => { if (cabs[cab].casier) return VIEWS.rack(); const c = cabs[cab], y = c.shelves[shelf].g.position.y, d = fit(c.W + 0.6, 4.6), z = c.D * 1.2 - 3.25; return [new T.Vector3(c.g.position.x, y + c.top + d * 0.74, z + 0.65 + d * 0.68), new T.Vector3(c.g.position.x, y + 0.1, z)]; },
   };
   const view = (ms, name) => { const [p, l] = VIEWS[name](); return Promise.all([move(ms, cam.position, p), move(ms, look, l)]); };
 
@@ -203,8 +234,9 @@ export function createCellar({ root, cellars, colors, reduced, onState }) {
 
   const openCab = act(async (i) => {
     if (state !== 'home') return;
-    cab = i; state = 'open'; emit();
-    const c = cabs[i];
+    cab = near = i; const c = cabs[i];
+    if (c.casier) { shelf = 0; state = 'shelf'; emit(); cabs.forEach((x) => { if (x !== c) num(700, 0, 1, (k) => { x.g.position.z = -6 * k; }); }); await Promise.all([view(1300, 'rack'), light(c, true, 900)]); return; }
+    state = 'open'; emit();
     const go = view(1500, 'open'), others = cabs.filter((x) => x !== c);
     others.forEach((x) => { num(700, 0, 1, (k) => { x.g.position.z = -6 * k; }); });
     await tween(260, () => {});
@@ -257,14 +289,14 @@ export function createCellar({ root, cellars, colors, reduced, onState }) {
   };
   const back = act(async () => {
     if (state === 'bottle') return putBack();
-    if (state === 'shelf') {
+    if (state === 'shelf' && !cabs[cab].casier) {
       const s = cabs[cab].shelves[shelf]; state = 'open'; shelf = -1; emit();
       return Promise.all([view(1000, 'open'), num(1000, s.g.position.z, 0, (v) => { s.g.position.z = v; }).then(() => s.bottles.forEach((b) => { b.visible = !b.userData.rear; }))]);
     }
-    if (state === 'open') {
-      const c = cabs[cab]; state = 'home'; cab = -1; emit();
+    if (state === 'open' || state === 'shelf') {
+      const c = cabs[cab]; shelf = -1; state = 'home'; cab = -1; emit();
       cabs.filter((x) => x !== c).forEach((x) => { num(900, x.g.position.z, 0, (v) => { x.g.position.z = v; }); });
-      return Promise.all([doorAngle(c, 0, 1100), light(c, false, 1100), view(1200, 'home')]);
+      return Promise.all([c.door && doorAngle(c, 0, 1100), light(c, false, 1100), view(1200, 'home')]);
     }
   });
 
@@ -286,7 +318,11 @@ export function createCellar({ root, cellars, colors, reduced, onState }) {
     if (spin) spin.to += (e.clientX - drag.last) * 0.012;
     drag.last = e.clientX;
   });
-  el.addEventListener('pointerup', (e) => { const d = drag; drag = null; if (d && !d.moved) tap(e); });
+  el.addEventListener('pointerup', (e) => {
+    const d = drag; drag = null; if (!d) return;
+    const dx = e.clientX - d.x, to = near - Math.sign(dx);
+    if (!d.moved) tap(e); else if (state === 'home' && !busy && portrait() && Math.abs(dx) > 40 && cabs[to]) { near = to; view(550, 'home'); }
+  });
   el.addEventListener('pointercancel', () => { drag = null; });
 
   const size = () => {

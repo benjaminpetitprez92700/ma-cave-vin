@@ -13,8 +13,8 @@ export const STATUS = {
 };
 export const REASONS = { bue: 'Bue', offerte: 'Offerte', autre: 'Autre' };
 
-// Les deux caves : nom, nombre de clayettes et place totale se changent dans les réglages, pas leur nombre.
-export const CELLARS = [{ name: 'Cave cuisine', shelves: 4, cap: 200 }, { name: 'Cave salle', shelves: 2, cap: 20 }];
+// Les endroits : nom, clayettes et place totale se changent dans les réglages, pas leur nombre. shelves 0 : un casier, sans clayette.
+export const CELLARS = [{ name: 'Cave cuisine', shelves: 4, cap: 200 }, { name: 'Cave salle', shelves: 2, cap: 20 }, { name: 'Garage', shelves: 0, cap: 60 }];
 const defaults = () => CELLARS.map((c) => ({ ...c }));
 
 let seq = 0;
@@ -63,7 +63,7 @@ export function cleanWine(w) {
   if (from && to && from > to) [from, to] = [to, from];
   let low = parseNumber(w.priceLow) || null, high = parseNumber(w.priceHigh) || null;
   if (low && high && low > high) [low, high] = [high, low];
-  return {
+  const out = {
     id: validId(w.id) ? w.id : newId(),
     name: text(w.name) || 'Vin sans nom', producer: text(w.producer), region: text(w.region),
     vintage: parseYear(w.vintage), color: Object.hasOwn(COLORS, w.color) ? w.color : 'autre',
@@ -73,17 +73,30 @@ export function cleanWine(w) {
     priceLow: low ?? high, priceHigh: high ?? low, aiAt: Number(w.aiAt) || 0,
     ai: Object.fromEntries(AI_FIELDS.filter((k) => w.ai && Object.hasOwn(w.ai, k)).map((k) => [k, text(w.ai[k], 2000)])),
     created: Number(w.created) || Date.now(), photo: Number(w.photo) || 0,
+    now: parseNumber(w.now), quotes: [],
   };
+  // Relevés de valeur au fil du temps. Une ancienne fiche démarre avec l'estimation qu'elle avait.
+  out.quotes = (Array.isArray(w.quotes) ? w.quotes : []).map((q) => ({ at: Number(q?.at) || 0, v: parseNumber(q?.v) })).filter((q) => q.at && q.v !== null).sort((a, b) => a.at - b.at).slice(-60);
+  if (!out.quotes.length) track(out, out.aiAt || out.created);
+  return out;
+}
+// Ce que vaut une bouteille aujourd'hui : le prix que tu as noté, sinon le milieu de la fourchette de l'IA.
+export const current = (w) => w.now ?? (w.priceLow ? (w.priceLow + w.priceHigh) / 2 : null);
+// Note la valeur du jour si elle a changé (un seul relevé par jour).
+export function track(w, at = Date.now()) {
+  const v = current(w), last = w.quotes.at(-1);
+  if (v === null || last?.v === v) return;
+  if (last && today(new Date(last.at)) === today(new Date(at))) last.v = v; else w.quotes.push({ at, v });
 }
 
-// Toujours exactement deux caves. Les anciennes sauvegardes n'avaient que des noms.
+// Toujours les mêmes endroits, dans le même ordre. Les anciennes sauvegardes n'avaient que des noms, puis que deux caves.
 function cleanCellars(raw) {
   const out = [];
   for (const c of [...(Array.isArray(raw) ? raw : []), ...CELLARS]) {
     const name = text(c?.name ?? c, 40), base = CELLARS[out.length];
     if (!name || !base || out.some((x) => fold(x.name) === fold(name))) continue;
-    const shelves = Math.min(12, count(c?.shelves)) || base.shelves;
-    out.push({ name, shelves, cap: Math.max(shelves, Math.min(2000, count(c?.cap)) || base.cap) });
+    const shelves = base.shelves && (Math.min(12, count(c?.shelves)) || base.shelves);
+    out.push({ name, shelves, cap: Math.max(shelves, 1, Math.min(2000, count(c?.cap)) || base.cap) });
   }
   return out;
 }
@@ -100,16 +113,17 @@ export function cleanState(raw) {
     reason: Object.hasOwn(REASONS, h.reason) ? h.reason : '', qty: count(h.qty) || 1,
     date: /^\d{4}-\d\d-\d\d$/.test(h.date) ? h.date : today(), rating: Math.min(5, count(h.rating)),
     note: text(h.note, 2000), rack: text(h.rack, 40), shelf: cleanShelf(h.shelf), at: Number(h.at) || 0,
+    paid: parseNumber(h.paid), value: parseNumber(h.value),
   }));
   const meals = (Array.isArray(raw.meals) ? raw.meals : []).filter((m) => m && typeof m === 'object' && text(m.meal, 300)).slice(-20).map((m) => ({
     meal: text(m.meal, 300), at: Number(m.at) || 0, advice: text(m.advice, 1000),
     picks: (Array.isArray(m.picks) ? m.picks : []).slice(0, 3).map((p) => ({ wineId: text(p?.wineId, 60), why: text(p?.why, 1000), serving: text(p?.serving, 200) })),
   }));
   const cellars = cleanCellars(raw.cellars), first = cellars.find((c) => fold(c.name).includes('cuisine')) || cellars[0];
-  // Une bouteille est toujours dans l'une des deux caves : sans cave connue, elle va dans celle de la cuisine.
-  const known = (rack) => (cellars.find((c) => fold(c.name) === fold(rack)) || first).name;
-  for (const w of wines) w.places = cleanPlaces(w.places.map((p) => ({ ...p, rack: known(p.rack) })));
-  for (const h of history) h.rack = known(h.rack);
+  // Une bouteille est toujours dans un endroit connu : sans cave connue, elle va dans celle de la cuisine.
+  const settle = (p) => { const c = cellars.find((x) => fold(x.name) === fold(p.rack)) || first; p.rack = c.name; if (!c.shelves) p.shelf = ''; return p; };
+  for (const w of wines) w.places = cleanPlaces(w.places.map(settle));
+  history.forEach(settle);
   wines.forEach((w) => relabel(history, w));
   return { version: 1, wines, history, meals, cellars };
 }
@@ -169,13 +183,13 @@ export function search(wines, { q = '', color = '', region = '', rack = '', stoc
   return out.sort(by[sort] || by.recent);
 }
 
-// Le journal suit le nom actuel du vin ; il garde le dernier connu si la fiche est supprimée.
+// Le journal suit le nom et le prix actuels du vin ; il garde le dernier connu si la fiche est supprimée.
 export function relabel(history, w) {
-  for (const h of history) if (h.wineId === w.id) { h.label = fullName(w); h.color = w.color; }
+  for (const h of history) if (h.wineId === w.id) { h.label = fullName(w); h.color = w.color; h.paid = w.price; h.value = worth(w); }
 }
 const entry = (w, type, n, place, extra) => ({
   id: newId(), wineId: w.id, label: fullName(w), color: w.color, type, reason: '', qty: n, date: today(),
-  rating: 0, note: '', rack: place.rack, shelf: place.shelf, at: Date.now(), ...extra,
+  rating: 0, note: '', rack: place.rack, shelf: place.shelf, at: Date.now(), paid: w.price, value: worth(w), ...extra,
 });
 
 export function addBottles(state, wineId, place, n, extra = {}) {
@@ -215,12 +229,16 @@ export function undo(state, entryId) {
 }
 
 const inShelf = (c, shelf) => Array.from({ length: c.shelves }, (_, i) => String(i + 1)).includes(shelf);
-// Les deux caves, avec toutes leurs clayettes (même vides). Ce qui n'a pas de clayette valable va dans « À ranger ».
+// Les caves, avec toutes leurs clayettes (même vides). Ce qui n'a pas de clayette valable va dans « À ranger ».
 export function layout(state) {
   return state.cellars.map((c) => {
+    if (!c.shelves) {
+      const items = state.wines.map((w) => ({ wine: w, qty: qtyIn(w, c.name) })).filter((x) => x.qty), n = items.reduce((a, x) => a + x.qty, 0);
+      return { ...c, casier: true, qty: n, shelves: [{ name: '', label: 'Casier', cap: c.cap, qty: n, items }] };
+    }
     const room = Math.round(c.cap / c.shelves);
     const shelves = Array.from({ length: c.shelves }, (_, i) => ({ name: String(i + 1), label: `Clayette ${i + 1}`, cap: room, qty: 0, items: [] }));
-    const rest = { name: '', label: 'À ranger', cap: 0, qty: 0, items: [] };
+    const rest = { name: '', rest: true, label: 'À ranger', cap: 0, qty: 0, items: [] };
     for (const w of state.wines) for (const p of w.places) {
       if (fold(p.rack) !== fold(c.name)) continue;
       const s = shelves.find((x) => x.name === p.shelf) || rest, same = s.items.find((x) => x.wine === w);

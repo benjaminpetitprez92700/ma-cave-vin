@@ -2,6 +2,8 @@ import * as L from './logic.js';
 import { introOn, setIntro, introText } from './intro.js';
 import * as S from './store.js';
 import * as AI from './ai.js';
+import * as D from './dash.js';
+import { chart, countUp } from './charts.js';
 
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -17,8 +19,8 @@ const wineById = (id) => S.state.wines.find((w) => w.id === id);
 
 const REGIONS = ['Alsace', 'Beaujolais', 'Bordeaux', 'Bourgogne', 'Champagne', 'Corse', 'Jura', 'Languedoc', 'Loire', 'Provence', 'Rhône',
   'Roussillon', 'Savoie', 'Sud-Ouest', 'Espagne', 'Italie', 'Portugal'];
-const TITLES = { cave: 'Mes vins', casiers: 'Ma cave', boire: 'À boire', bilan: 'Tableau de bord' };
-const ui = { tab: 'cave', q: '', color: '', region: '', rack: '', stock: 'in', sort: 'recent', histMax: 30 };
+const TITLES = { cave: 'Mes vins', casiers: 'Ma cave', boire: 'À boire', bilan: 'Dashboard' };
+const ui = { tab: 'cave', q: '', color: '', region: '', rack: '', stock: 'in', sort: 'recent', histMax: 30, gran: 'mois', back: 0, sel: -1, evo: 'value' };
 
 /* ---------- petits morceaux ---------- */
 const svg = (d) => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${d}"/></svg>`;
@@ -51,11 +53,12 @@ const cellarSwitch = () => {
   return `<div class="cellars" role="group" aria-label="Choisir une cave">${['', ...L.cellarNames(S.state)].map((c) => `<button data-cellar="${esc(c)}" aria-pressed="${L.fold(ui.rack) === L.fold(c)}"><strong>${total(c)}</strong>${esc(c || 'Toutes')}</button>`).join('')}</div>`;
 };
 const shelfOptions = (cellar, value) => {
-  const n = L.cellarOf(S.state, cellar).shelves, list = Array.from({ length: n }, (_, i) => String(i + 1));
+  const n = L.cellarOf(S.state, cellar).shelves; if (!n) return '<option value="">Casier</option>';
+  const list = Array.from({ length: n }, (_, i) => String(i + 1));
   if (value && !list.includes(value)) list.push(value);
   return `<option value="">À ranger</option>${list.map((s) => `<option value="${esc(s)}"${s === value ? ' selected' : ''}>${esc(L.shelfName(s))}</option>`).join('')}`;
 };
-const shelfSelect = (attr, cellar, value) => `<select ${attr} data-shelf>${shelfOptions(cellar, value || '')}</select>`;
+const shelfSelect = (attr, cellar, value) => `<select ${attr} data-shelf${L.cellarOf(S.state, cellar).shelves ? '' : ' data-none'}>${shelfOptions(cellar, value || '')}</select>`;
 // Champ manquant ou mal rempli : on l'amène au milieu de l'écran, encadré, avec un message clair (la bulle du navigateur se perdait sous le titre).
 document.addEventListener('invalid', (e) => {
   e.preventDefault();
@@ -64,7 +67,7 @@ document.addEventListener('invalid', (e) => {
   const label = $('span, small', el.closest('.field, label') || el)?.textContent || el.getAttribute('aria-label') || 'Ce champ';
   const msg = document.createElement('p');
   msg.className = 'bad'; msg.setAttribute('role', 'alert');
-  msg.textContent = el.validity.valueMissing ? `Il manque : ${label}` : `${label} : ${el.title || 'valeur à corriger'}`;
+  msg.textContent = el.validity.valueMissing ? `Il manque : ${label}` : el.validity.customError ? el.validationMessage : `${label} : ${el.title || 'valeur à corriger'}`;
   const box = el.closest('.stepper, .two') || el;
   box.after(msg); el.setAttribute('aria-invalid', 'true');
   el.focus({ preventScroll: true }); msg.scrollIntoView({ block: 'center' });
@@ -75,8 +78,20 @@ document.addEventListener('invalid', (e) => {
 // Chaque cave a ses clayettes : en changeant de cave, on propose les siennes.
 document.addEventListener('change', (e) => {
   const s = e.target;
-  if (s.matches('[data-rack]')) { const x = $('[data-shelf]', s.closest('.place-row, .two')), v = x.value; x.innerHTML = shelfOptions(s.value, Number(v) <= L.cellarOf(S.state, s.value).shelves ? v : ''); }
+  if (s.matches('[data-rack]')) { const x = $('[data-shelf]', s.closest('.place-row, .two')), v = x.value; x.toggleAttribute('data-none', !L.cellarOf(S.state, s.value).shelves); x.innerHTML = shelfOptions(s.value, Number(v) <= L.cellarOf(S.state, s.value).shelves ? v : ''); }
   if (s.dataset.tidy && s.value) { L.tidy(S.state, s.dataset.tidy, s.dataset.in, s.value); commit(); toast(`Rangé dans la clayette ${s.value}`); }
+});
+// Choix du modèle, avec ce que coûte l'appel qui va partir. Le changer pendant une analyse la relance avec l'autre modèle.
+const cents = (v) => { const c = v * 100; return c < 0.01 ? 'moins de 0,01 centime' : `${c.toLocaleString('fr-FR', { maximumSignificantDigits: 2 })} ${c >= 2 ? 'centimes' : 'centime'}`; };
+const modelSwitch = (kind = 'photo', n = 1) => `<div class="models" role="group" aria-label="Modèle d'IA">${Object.entries(AI.MODELS).map(([k, m]) => `<button type="button" data-model="${k}" aria-pressed="${AI.getMode() === k}"><b>${m.label}</b><small>≈ ${cents(AI.estimate(k, kind, n))}</small></button>`).join('')}</div>`;
+const modelInfo = () => { const m = AI.getMode(), e = AI.estimate(m); return `« ${AI.MODELS[m].label} » (${AI.MODELS[m].name}) : environ ${cents(e)} de dollar par photo, soit ${Math.floor(1 / e / 10) * 10} photos pour 1 $. ${m === 'pro' ? 'À garder pour une étiquette difficile.' : 'Suffisant pour la plupart des étiquettes.'}`; };
+document.addEventListener('click', (e) => {
+  const b = e.target.closest('[data-model]');
+  if (!b || b.dataset.model === AI.getMode()) return;
+  AI.setMode(b.dataset.model);
+  $$('[data-model]').forEach((x) => x.setAttribute('aria-pressed', x.dataset.model === b.dataset.model));
+  $$('[data-modelinfo]').forEach((x) => { x.textContent = modelInfo(); });
+  b.dispatchEvent(new CustomEvent('model', { bubbles: true }));
 });
 const cellarSelect = (attr, value) => `<select ${attr} data-rack>${L.cellarNames(S.state).map((c) => `<option${L.fold(c) === L.fold(value) ? ' selected' : ''}>${esc(c)}</option>`).join('')}</select>`;
 async function fillPhotos(root) {
@@ -177,7 +192,7 @@ const PAGES = {
     const names = (s) => s.items.map(({ wine: w, qty }) => `<span data-color="${w.color}"><i></i>${esc(L.fullName(w))}${qty > 1 ? ` × ${qty}` : ''}</span>`).join('');
     return hero + cellarSwitch() + L.layout(S.state).filter((c) => !ui.rack || L.fold(c.name) === L.fold(ui.rack)).map((c) => `<section class="rack"><h2>${esc(c.name)}<small>${c.qty} sur ${c.cap} bouteilles</small></h2>
       <div class="fill${c.qty > c.cap ? ' over' : ''}"><i style="width:${Math.min(100, 100 * c.qty / c.cap)}%"></i></div>
-      ${[...c.shelves].sort((a, b) => !!a.name - !!b.name).map((s) => (s.name ? `<div class="shelf"><h3>${s.label}<small>${s.qty > s.cap ? 'trop pleine, ' : ''}${s.qty} / ${s.cap}</small></h3><div class="rack-row">${circles(s)}</div><p class="names">${names(s) || 'Vide'}</p></div>`
+      ${[...c.shelves].sort((a, b) => !!b.rest - !!a.rest).map((s) => (!s.rest ? `<div class="shelf"><h3>${s.label}<small>${s.qty > s.cap ? 'trop pleine, ' : ''}${s.qty} / ${s.cap}</small></h3><div class="rack-row">${circles(s)}</div><p class="names">${names(s) || 'Vide'}</p></div>`
         : `<div class="panel todo"><h3>À ranger<small>${bottles(s.qty)}</small></h3><p class="hint">Choisis la clayette de chaque vin.</p><ul>${s.items.map(({ wine: w, qty }) => `<li><button data-wine="${w.id}"><b>${esc(L.fullName(w))}</b><small>${bottles(qty)}</small></button><select data-tidy="${w.id}" data-in="${esc(c.name)}" aria-label="Clayette de ${esc(L.fullName(w))}">${shelfOptions(c.name, '')}</select></li>`).join('')}</ul></div>`)).join('')}</section>`).join('');
   },
   boire() {
@@ -194,7 +209,7 @@ const PAGES = {
   },
   bilan() {
     const s = L.stats(S.state), y = new Date().getFullYear();
-    if (!S.state.wines.length && !S.state.history.length) return `<div class="empty"><h2>Pas encore de bilan</h2><p>La valeur de ta cave, sa répartition et tes dégustations s'afficheront ici.</p></div>`;
+    if (!S.state.wines.length && !S.state.history.length) return `<div class="empty"><h2>Pas encore de chiffres</h2><p>La valeur de ta cave, sa répartition et tes dégustations s'afficheront ici.</p></div>`;
     const bars = (rows, total) => { const max = Math.max(...rows.map((r) => r.qty)); return `<ul class="bars">${rows.map((r) => `<li${r.color ? ` data-color="${r.color}"` : ''}><span>${esc(r.name)}</span><b>${r.qty}<small>${Math.round(100 * r.qty / total)} %</small></b><i style="width:${100 * r.qty / max}%"></i></li>`).join('')}</ul>`; };
     const cols = Object.keys(L.COLORS).filter((c) => s.colors[c]).map((c) => ({ name: L.COLORS[c].label, color: c, qty: s.colors[c] }));
     const regs = s.regions.length > 8 ? [...s.regions.slice(0, 7), { name: 'Autres régions', qty: s.regions.slice(7).reduce((n, r) => n + r.qty, 0) }] : s.regions;
@@ -203,17 +218,32 @@ const PAGES = {
     const tile = (n, label, attr, color) => `<button class="tile" ${attr}${color ? ` data-color="${color}"` : ''}><strong>${n.toLocaleString('fr-FR')}${color ? '<i></i>' : ''}</strong><span>${label}</span></button>`;
     const kinds = ['rouge', 'blanc', 'rose', 'bulles', ...['moelleux', 'autre'].filter((c) => s.colors[c])];
     const row = (w, right) => `<li><button data-wine="${w.id}">${bottle(w)}<span><b>${esc(L.fullName(w))}</b><small>${esc([w.producer, w.region].filter(Boolean).join(' · '))}</small></span>${right}</button></li>`;
-    return `<section class="value"><p><strong>${s.bottles.toLocaleString('fr-FR')}</strong> ${s.bottles > 1 ? 'bouteilles' : 'bouteille'}<br><small>${plural(s.wines, 'vin différent', 'vins différents')}</small></p>
-        <p><strong>${s.bottles && s.unpriced === s.bottles ? '–' : euros(Math.round(s.value))}</strong> payés<br><small>${s.unpriced ? `sans compter ${bottles(s.unpriced)} sans prix d'achat` : "au prix d'achat"}</small></p></section>
-      ${s.estimated ? `<p class="estim">Valeur estimée par l'IA : <b>${Math.round(s.estLow).toLocaleString('fr-FR')} à ${euros(Math.round(s.estHigh))}</b> <small>pour ${bottles(s.estimated)}${s.estimated < s.bottles ? ` sur ${s.bottles}` : ''}</small></p>` : ''}
+    const G = D.gains(S.state), pace = D.pace(S.state), sign = (n) => `${n > 0 ? '+' : n < 0 ? '−' : ''}${euros(Math.abs(Math.round(n)))}`;
+    const seg = (name, value, opts) => `<div class="switch" role="group">${opts.map(([k, t]) => `<button data-${name}="${k}" aria-pressed="${k === value}">${t}</button>`).join('')}</div>`;
+    const top = G.rows.filter((r) => Math.round(r.gain)).slice(0, 6), max = Math.max(1, ...top.map((r) => Math.abs(r.gain)));
+    const quoted = Math.max(0, ...S.state.wines.filter(L.qty).map((w) => w.quotes.at(-1)?.at || 0));
+    return `<section class="value"><p><strong data-n="${s.bottles}">${s.bottles.toLocaleString('fr-FR')}</strong>${s.bottles > 1 ? 'bouteilles' : 'bouteille'}<br><small>${plural(s.wines, 'vin différent', 'vins différents')}</small></p>
+        <p><strong data-n="${Math.round(G.value)}" data-eur>${euros(Math.round(G.value))}</strong>valeur actuelle<br><small>${G.unknown ? `sans compter ${bottles(G.unknown)} sans prix` : `payé ${euros(Math.round(G.cost))}`}</small></p>
+        <p><strong>${G.covered ? sign(G.gain) : '–'}</strong>${G.gain < 0 ? 'de perte' : 'de gain'}${G.base ? ` (${G.gain < 0 ? '−' : '+'}${Math.abs(100 * G.gain / G.base).toLocaleString('fr-FR', { maximumFractionDigits: 1 })} %)` : ''}<br><small>${G.covered ? `sur ${bottles(G.covered)}` : 'il faut un prix payé et une estimation'}</small></p></section>
       ${s.bottles ? `<div class="tiles big">${tile(now, 'À boire maintenant', 'data-tab="boire"')}${tile(s.status.garder || 0, 'À garder', 'data-tab="boire"')}</div>
       <div class="tiles">${kinds.map((c) => tile(s.colors[c] || 0, c === 'bulles' ? 'Champagne' : L.COLORS[c].label, `data-kind="${c}"`, c)).join('')}</div>` : ''}
+      <div class="bar-top">${seg('gran', ui.gran, [['semaine', 'Semaines'], ['mois', 'Mois'], ['annee', 'Années']])}
+        <div class="pager"><button class="icon-btn" data-page="1" aria-label="Plus ancien">${svg('M15 5l-7 7 7 7')}</button><span id="span"></span><button class="icon-btn" data-page="-1" aria-label="Plus récent">${svg('M9 5l7 7-7 7')}</button></div></div>
+      <div id="period"></div>
+      <div class="grid"><section class="panel"><h2>Bouteilles entrées et sorties</h2><div id="chFlow"></div></section>
+      <section class="panel"><h2>Acheté et bu, en euros</h2><div id="chMoney"></div><p class="hint">Bu : prix payé, ou estimation s'il manque.</p></section>
+      <section class="panel wide"><div class="panel-top"><h2>Évolution de la cave</h2>${seg('evo', ui.evo, [['value', 'Valeur'], ['bottles', 'Bouteilles']])}</div><div id="chEvo"></div></section>
+      <section class="panel" id="detail"></section>
+      <section class="panel"><h2>Gains et pertes</h2>${top.length ? `<ul class="gains">${top.map((r) => `<li><button data-wine="${r.wine.id}"><span>${esc(r.name)}<small>${bottles(r.qty)}${r.pct !== null ? `, ${r.pct < 0 ? '−' : '+'}${Math.round(Math.abs(100 * r.pct))} %` : ''}</small></span><b>${sign(r.gain)}</b><i class="${r.gain < 0 ? 'loss' : ''}" style="width:${50 * Math.abs(r.gain) / max}%"></i></button></li>`).join('')}</ul>` : `<p class="hint">${G.covered ? 'Aucun écart entre le prix payé et la valeur actuelle.' : "Note le prix payé dans tes fiches et demande une estimation : l'écart s'affichera ici."}</p>`}
+        ${s.bottles ? `${AI.getKey() ? modelSwitch('prix', s.wines) : ''}<button class="btn wide" data-reprice>Actualiser les prix avec l'IA</button><p class="hint">${quoted ? `Dernier relevé le ${dayFr(quoted)}. ` : ''}Ce sont des estimations, pas une cote officielle.</p>` : ''}</section>
+      ${s.bottles ? `<section class="panel"><h2>À boire avant…</h2><div id="chDue"></div></section>` : ''}
+      <section class="panel"><h2>Place et rythme</h2><ul class="bars">${L.layout(S.state).map((c) => `<li><span>${esc(c.name)}</span><b>${c.qty}<small>/ ${c.cap}</small></b><em class="track"><i style="width:${Math.min(100, 100 * c.qty / c.cap)}%"></i></em></li>`).join('')}</ul>
+        <p class="pace">${pace ? `Tu bois environ <b>${pace.perMonth.toLocaleString('fr-FR', { maximumFractionDigits: 1 })} ${pace.perMonth >= 2 ? 'bouteilles' : 'bouteille'}</b> par mois. À ce rythme, ta cave tient <b>${pace.months < 24 ? `${Math.max(1, Math.round(pace.months))} mois` : `${Math.round(pace.months / 12)} ans`}</b>.` : 'Ton rythme s’affichera après un mois d’utilisation.'}</p></section>
       ${s.best.length ? `<section class="panel"><h2>Tes plus belles bouteilles</h2><ul class="best">${s.best.map((w) => row(w, `<em>${priceText(w)}</em>`)).join('')}</ul><p class="hint">Classées par prix d'achat, ou par estimation (≈) s'il manque.</p></section>` : ''}
       ${s.loved.length ? `<section class="panel"><h2>Tes vins préférés</h2><ul class="best">${s.loved.map((x) => row(x.wine, stars(Math.round(x.rating)))).join('')}</ul></section>` : ''}
-      <p class="year">En ${y} : ${plural(s.added, 'bouteille entrée', 'bouteilles entrées')}, ${plural(s.drunk, 'bouteille bue', 'bouteilles bues')}.</p>
-      ${s.bottles ? `<section class="panel"><h2>Par couleur</h2>${bars(cols, s.bottles)}</section><section class="panel"><h2>Par région</h2>${bars(regs, s.bottles)}</section>` : ''}
-      <section class="panel"><h2>Journal</h2>${hist.length ? `<ul class="log">${hist.slice(0, ui.histMax).map((h) => logRow(h)).join('')}</ul>` : '<p class="hint">Aucun mouvement pour le moment.</p>'}
-      ${hist.length > ui.histMax ? '<button class="btn" data-more>Voir la suite</button>' : ''}</section>`;
+      ${s.bottles ? `<section class="panel"><h2>Par couleur</h2>${bars(cols, s.bottles)}</section><section class="panel${s.loved.length ? "" : " wide"}"><h2>Par région</h2>${bars(regs, s.bottles)}</section>` : ''}
+      <section class="panel wide"><h2>Journal</h2>${hist.length ? `<ul class="log">${hist.slice(0, ui.histMax).map((h) => logRow(h)).join('')}</ul>` : '<p class="hint">Aucun mouvement pour le moment.</p>'}
+      ${hist.length > ui.histMax ? '<button class="btn" data-more>Voir la suite</button>' : ''}</section></div>`;
   },
 };
 const logRow = (h, inWine) => `<li><button data-log="${h.id}"><span class="log-n ${h.type}">${h.type === 'in' ? '+' : '−'}${h.qty}</span>
@@ -237,6 +267,63 @@ function render() {
   const m = $('#main');
   m.innerHTML = PAGES[ui.tab]();
   if (ui.tab === 'cave') renderResults(); else fillPhotos(m);
+  m.classList.toggle('dash', ui.tab === 'bilan');
+  if (ui.tab === 'bilan') drawDash();
+}
+/* ---------- graphiques du dashboard ---------- */
+const IN = 'var(--in)', OUT = 'var(--out)';
+let charts = [];
+const press = (k, v) => $$(`[data-${k}]`).forEach((b) => b.setAttribute('aria-pressed', b.dataset[k] === v));
+function drawDash() {
+  if (!$('#period')) return;
+  const ps = D.periods(ui.gran, ui.back), fs = ps.map((p) => D.flow(S.state.history, p)), n = ps.length;
+  if (ui.sel < 0 || ui.sel >= n) ui.sel = n - 1;
+  const first = S.state.history.reduce((a, h) => (h.date < a ? h.date : a), L.today());
+  $('#span').textContent = ui.gran === 'annee' ? `${ps[0].label} à ${ps[n - 1].label}` : `${dateFr(ps[0].start)} au ${dateFr(ps[n - 1].end)}`;
+  $('[data-page="1"]').disabled = first >= ps[0].start; $('[data-page="-1"]').disabled = !ui.back;
+  const base = { titles: ps.map((p) => p.title), labels: ps.map((p) => p.label), sel: ui.sel, onPick: (i) => { ui.sel = i; charts.forEach((c) => c.select(i)); period(); } };
+  const money = (v) => euros(Math.round(v)), col = (k) => fs.map((f) => f[k]), ev = D.evolution(S.state, ps);
+  charts = [
+    chart($('#chFlow'), { ...base, kind: 'bars', name: 'Bouteilles entrées et sorties', whole: true, fmt: bottles, series: [{ name: 'Entrées', color: IN, values: col('in') }, { name: 'Sorties', color: OUT, values: col('out'), down: true }] }),
+    chart($('#chMoney'), { ...base, kind: 'bars', name: 'Acheté et bu en euros', fmt: money, series: [{ name: 'Acheté', color: IN, values: col('bought') }, { name: 'Bu', color: OUT, values: col('drank') }] }),
+    chart($('#chEvo'), { ...base, kind: 'line', name: 'Évolution de la cave', ...(ui.evo === 'value'
+      ? { fmt: money, series: [{ name: 'Valeur', color: IN, values: ev.map((e) => e.value), area: true }, { name: "Prix d'achat", color: 'var(--ink-2)', values: ev.map((e) => e.cost) }] }
+      : { fmt: bottles, whole: true, series: [{ name: 'Bouteilles', color: OUT, values: ev.map((e) => e.bottles), area: true }] }) }),
+  ];
+  if ($('#chDue')) {
+    const due = D.deadlines(S.state);
+    chart($('#chDue'), { kind: 'bars', name: 'Bouteilles à boire avant', titles: due.rows.map((r) => r.title), labels: due.rows.map((r) => r.label), whole: true, fmt: bottles, series: [{ name: 'à boire', color: OUT, values: due.rows.map((r) => r.qty) }] });
+  }
+  const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  function period() {
+    const p = ps[ui.sel], f = fs[ui.sel], prev = ui.sel ? fs[ui.sel - 1] : D.flow(S.state.history, D.periods(ui.gran, ui.back + 1).at(-1));
+    const box = $('#period'), was = { semaine: "la semaine d'avant", mois: "le mois d'avant", annee: "l'année d'avant" }[ui.gran];
+    const cells = [['in', 'Entrées', bottles], ['out', 'Sorties', bottles], ['bought', 'Acheté', money], ['drank', 'Bu', money]];
+    if (!box.children.length) box.innerHTML = `<h2></h2><div class="tiles kpi">${cells.map(([k, t]) => `<div class="tile"><span>${t}</span><strong data-k="${k}"></strong><small data-d="${k}"></small></div>`).join('')}</div>`;
+    $('h2', box).textContent = p.title;
+    for (const [k, , fmt] of cells) {
+      countUp($(`[data-k=${k}]`, box), f[k], fmt === money ? money : (v) => Math.round(v).toLocaleString('fr-FR'), still);
+      $(`[data-d=${k}]`, box).textContent = Math.round(prev[k]) === Math.round(f[k]) ? `comme ${was}` : `${fmt === money ? money(prev[k]) : prev[k]} ${was}`;
+    }
+    $('#detail').innerHTML = `<h2>Détail<small>${esc(p.title)}</small></h2>${f.items.length ? `<ul class="log">${f.items.slice(0, 8).map((x) => logRow(x)).join('')}</ul>${f.items.length > 8 ? `<p class="hint">Et ${plural(f.items.length - 8, 'autre mouvement', 'autres mouvements')} dans le journal.</p>` : ''}` : '<p class="hint">Aucun mouvement sur cette période. Touche une autre colonne pour voir ses bouteilles.</p>'}${f.boughtNo + f.drankNo ? `<p class="hint">${bottles(f.boughtNo + f.drankNo)} sans prix, non ${f.boughtNo + f.drankNo > 1 ? 'comptées' : 'comptée'} en euros.</p>` : ''}`;
+  }
+  period();
+}
+let sized = 0;
+addEventListener('resize', () => { clearTimeout(sized); sized = setTimeout(() => { if (ui.tab === 'bilan') drawDash(); }, 150); });
+let repricing = false;
+async function reprice(btn) {
+  if (repricing) return;
+  if (!AI.getKey()) return openKey(() => reprice($('[data-reprice]')));
+  const wines = S.state.wines.filter(L.qty), before = D.gains(S.state).value; let n = 0;
+  repricing = true; if (btn) { btn.disabled = true; btn.textContent = 'Claude vérifie les prix…'; }
+  const save = () => { S.state.wines.forEach((w) => L.relabel(S.state.history, w)); if (n) commit(); else render(); };
+  try {
+    await AI.reprice({ wines, done: (w, low, high) => { w.priceLow = low; w.priceHigh = high; L.track(w); n++; } });
+    repricing = false; save();
+    const diff = Math.round(D.gains(S.state).value - before);
+    toast(n ? `${plural(n, 'prix actualisé', 'prix actualisés')}${diff ? `, cave ${diff > 0 ? '+' : '−'}${euros(Math.abs(diff))}` : ''}` : "Claude ne connaît pas le prix de ces vins.");
+  } catch (e) { repricing = false; save(); toast(e.message || "La mise à jour des prix n'a pas fonctionné."); }
 }
 function go(tab) { ui.tab = tab; ui.histMax = 30; render(); const m = $('#main'); m.scrollTop = 0; m.classList.remove('enter'); void m.offsetWidth; m.classList.add('enter'); }
 
@@ -257,7 +344,7 @@ function openWine(id) {
     <div class="actions"><button class="btn main" data-drink="${id}"${n ? '' : ' disabled'}>Sortir une bouteille</button><button class="btn" data-stock="${id}">Ajouter des bouteilles</button></div>
     <section><h4>En cave<small>${bottles(n)}</small></h4>
       ${n ? `<ul class="places">${w.places.map((p) => `<li><span>${esc(L.placeName(p))}</span><b>${p.qty}</b></li>`).join('')}</ul>` : '<p class="hint">Terminé. La fiche et tes notes restent ici.</p>'}</section>
-    <section><h4>Prix d'une bouteille</h4><ul class="places"><li><span>Payé</span><b>${w.price !== null ? euros(w.price) : 'non renseigné'}</b></li><li><span>Fourchette estimée par l'IA</span><b>${range(w) || 'pas encore demandée'}</b></li></ul></section>
+    <section><h4>Prix d'une bouteille</h4><ul class="places"><li><span>Payé</span><b>${w.price !== null ? euros(w.price) : 'non renseigné'}</b></li><li><span>Fourchette estimée par l'IA</span><b>${range(w) || 'pas encore demandée'}</b></li>${L.current(w) !== null ? `<li><span>Valeur actuelle</span><b>${euros(Math.round(L.current(w)))}${w.price !== null && Math.round(L.current(w) - w.price) ? ` (${L.current(w) > w.price ? '+' : '−'}${euros(Math.abs(Math.round(L.current(w) - w.price)))})` : ''}</b></li>` : ''}</ul></section>
     <section><h4>Dégustation${badge(w)}</h4>${win ? `<p>À boire ${windowText(w)}</p>${line}` : '<p class="hint">Ajoute un millésime ou une période pour savoir quand ouvrir ce vin.</p>'}</section>
     ${[['Description', w.description], ['Avec quoi le boire', w.food], ['Garde envisagée', w.aging], ['Service', w.serving], ['Cépages', w.grapes]]
       .map(([t, v]) => (v ? `<section><h4>${t}</h4><p class="pre">${esc(v)}</p></section>` : '')).join('')}
@@ -327,6 +414,7 @@ function openEdit(id, ask = false) {
     <fieldset class="chips"><legend>Couleur</legend>${Object.entries(L.COLORS).map(([k, c]) => `<label data-color="${k}"><input type="radio" name="color" value="${k}"${w.color === k ? ' checked' : ''}><span><i></i>${c.label}</span></label>`).join('')}</fieldset>
     <div class="two"><label class="field"><span>Millésime</span><input name="vintage" inputmode="numeric" pattern="(18|19|20|21)[0-9]{2}" title="Une année, par exemple 2019" maxlength="4" value="${esc(w.vintage)}" placeholder="2019"></label>
       <label class="field"><span>Prix payé (€)</span><input name="price" inputmode="decimal" pattern="[0-9\\s]+([.,][0-9]{1,2})?" title="Un prix, par exemple 12,50" maxlength="12" value="${esc(w.price ?? '').replace('.', ',')}" placeholder="12,50"></label></div><p class="hint" id="guess"></p>
+    <label class="field"><span>Valeur actuelle (€), si tu la connais</span><input name="now" inputmode="decimal" pattern="[0-9\\s]+([.,][0-9]{1,2})?" title="Un prix, par exemple 25" maxlength="12" value="${esc(w.now ?? '').replace('.', ',')}" placeholder="Sinon, l'estimation de l'IA"></label>
     <label class="field"><span>Domaine ou château</span><input name="producer" list="dlProducer" maxlength="120" value="${esc(w.producer)}"></label>
     <label class="field"><span>Région</span><input name="region" list="dlRegion" maxlength="120" value="${esc(w.region)}"></label>
     <label class="field"><span>Cépages</span><input name="grapes" maxlength="200" value="${esc(w.grapes)}" placeholder="Syrah, grenache…"></label>
@@ -345,7 +433,7 @@ function openEdit(id, ask = false) {
   let photo; // undefined : inchangée, null : retirée
   fillPhotos(d);
   const read = () => ({
-    name: f.name.value, producer: f.producer.value, region: f.region.value, color: f.color.value, vintage: f.vintage.value, price: f.price.value,
+    name: f.name.value, producer: f.producer.value, region: f.region.value, color: f.color.value, vintage: f.vintage.value, price: f.price.value, now: f.elements.now.value,
     from: f.from.value, to: f.to.value, notes: f.notes.value, grapes: f.grapes.value,
     description: f.description.value, food: f.food.value, aging: f.aging.value, serving: f.serving.value, ...est,
     places: $$('.place-row', f).map((r) => ({ rack: $('[data-p=rack]', r).value, shelf: $('[data-p=shelf]', r).value, qty: $('[name=pq]', r).value })),
@@ -363,7 +451,7 @@ function openEdit(id, ask = false) {
   const BACK = `<label class="btn small">Photographier aussi le dos<input type="file" accept="image/*" capture="environment" data-back hidden></label>`;
   const idle = (msg = 'Claude lit l’étiquette et remplit la fiche : accords, garde, description.', cls = '', extra = '') => {
     box.className = 'ai ' + cls;
-    box.innerHTML = `<p>${esc(msg)}</p><div class="actions"><button type="button" class="btn small" data-scan>${cls ? 'Relancer l’analyse' : 'Remplir avec l’IA'}</button>${extra}</div>`;
+    box.innerHTML = `<p>${esc(msg)}</p><div class="actions"><button type="button" class="btn small" data-scan>${cls ? 'Relancer l’analyse' : 'Remplir avec l’IA'}</button>${extra}</div>${AI.getKey() ? modelSwitch() : ''}`;
   };
   const fill = (name, v) => {
     const el = f.elements[name], s = v ? String(v) : '';
@@ -397,13 +485,13 @@ function openEdit(id, ask = false) {
     const cur = photo === undefined && old?.photo ? await S.getPhoto(old.id) : photo;
     const photos = [cur?.scan || cur?.full, back?.scan].filter(Boolean);
     if (!photos.length && !f.elements.name.value.trim()) return toast("Prends d'abord une photo, ou écris au moins le nom du vin.");
-    run = new AbortController();
+    const me = run = new AbortController();
     box.className = 'ai busy';
-    box.innerHTML = '<p>Claude regarde ta bouteille… (souvent moins d’une minute)</p><div class="load"></div>';
+    box.innerHTML = `<p>Claude regarde ta bouteille… (souvent moins d’une minute)</p><div class="load"></div>${modelSwitch()}<p class="hint">Changer de modèle relance l’analyse.</p>`;
     try {
       const typed = (n) => (f.elements[n].value !== filled[n] ? f.elements[n].value.trim() : '');
-      const r = await AI.identify({ photos, signal: run.signal, known: { nom: typed('name'), domaine: typed('producer'), millésime: typed('vintage'), région: typed('region'), couleur: colorTouched ? L.COLORS[f.color.value].label : '' } });
-      if (!d.isConnected) return;
+      const r = await AI.identify({ photos, signal: me.signal, known: { nom: typed('name'), domaine: typed('producer'), millésime: typed('vintage'), région: typed('region'), couleur: colorTouched ? L.COLORS[f.color.value].label : '' } });
+      if (!d.isConnected || run !== me) return;
       if (!r.name) r.name = r.producer; // une fiche a toujours un nom
       for (const k of ['name', 'producer', 'region', 'grapes', 'description', 'food', 'aging', 'serving']) fill(k, r[k]);
       fill('vintage', L.parseYear(r.vintage));
@@ -413,13 +501,14 @@ function openEdit(id, ask = false) {
       est = { priceLow: r.price_low || est.priceLow, priceHigh: r.price_high || est.priceHigh, aiAt: Date.now() };
       showEst();
       const head = { sure: 'Bouteille reconnue.', moyenne: 'Bouteille reconnue en partie.', faible: 'Reconnaissance incertaine.' }[r.confidence];
-      idle(`${head} ${r.check || (f.vintage.value ? 'Relis la fiche avant d’enregistrer.' : 'Pense à ajouter le millésime.')}`, r.confidence === 'sure' ? 'ok' : 'warn', back ? '' : BACK);
+      idle(`${head} ${r.check || (f.vintage.value ? 'Relis la fiche avant d’enregistrer.' : 'Pense à ajouter le millésime.')} (coût : ${cents(AI.lastCost)})`, r.confidence === 'sure' ? 'ok' : 'warn', back ? '' : BACK);
       if (r.found !== false) propose(r);
     } catch (e) {
-      if (!d.isConnected || e.code === 'abort') return;
+      if (!d.isConnected || run !== me || e.code === 'abort') return;
       idle(e.message || "L'analyse n'a pas fonctionné. Réessaie.", 'warn', e.code === 'auth' ? '<button type="button" class="btn small" data-key>Changer la clé</button>' : '');
-    } finally { run = null; }
+    } finally { if (run === me) run = null; }
   }
+  box.addEventListener('model', () => { if (run) { run.abort(); run = null; scan(); } });
   idle(AI.getKey() ? undefined : "Connecte Claude : il lit l'étiquette et remplit la fiche (accords, garde, prix).");
   if (ask) scan();
   box.onclick = (e) => {
@@ -450,6 +539,7 @@ function openEdit(id, ask = false) {
     if (saving) return;
     saving = true;
     const v = read(), next = L.cleanWine({ ...(old || {}), ...v, ai: filled, places: old ? v.places : [] });
+    L.track(next);
     let photoFailed = false;
     if (photo) { try { await S.setPhoto(next.id, photo); next.photo = Date.now(); } catch { photoFailed = true; } }
     if (photo === null) { await S.deletePhoto(next.id); next.photo = 0; }
@@ -482,32 +572,37 @@ function openLog(id) {
 /* ---------- quel vin avec ce plat ? ---------- */
 function openMeal(meal) {
   const d = sheet('Quel vin avec ça ?', `<p class="lead">${esc(meal)}</p><div data-out aria-live="polite"></div>`), out = $('[data-out]', d);
-  const ctl = new AbortController();
-  d.addEventListener('close', () => ctl.abort());
+  let ctl = null;
+  const stocked = () => S.state.wines.filter(L.qty);
+  d.addEventListener('close', () => ctl?.abort());
+  d.addEventListener('model', () => { if (ctl) { ctl.abort(); ctl = null; run(); } });
   const known = () => S.state.meals.find((m) => L.fold(m.meal) === L.fold(meal));
   const show = (m) => {
     const picks = m.picks.map((p) => ({ ...p, wine: wineById(p.wineId) })).filter((p) => p.wine && L.qty(p.wine)), gone = m.picks.length - picks.length;
     out.innerHTML = `${picks.length ? `<ol class="picks">${picks.map((p) => `<li><ul class="list">${card(p.wine, `<small class="when">${esc(p.wine.places.map(L.placeName).join(' ; '))}</small>${badge(p.wine)}`)}</ul>
       <p>${esc(p.why)}</p>${p.serving ? `<p class="hint">${esc(p.serving)}</p>` : ''}</li>`).join('')}</ol>` : gone ? "<p>Les bouteilles conseillées ne sont plus en cave.</p>" : '<p>Aucune bouteille de ta cave ne va vraiment avec ce plat.</p>'}${m.advice ? `<p class="hint">${esc(m.advice)}</p>` : ''}
-      <section class="ai"><p>Conseil enregistré le ${dayFr(m.at)}.${gone && picks.length ? ' Une bouteille conseillée n’est plus en cave.' : ''}</p><div class="actions"><button class="btn small" data-again>Redemander à l'IA</button></div></section>`;
+      <section class="ai"><p>Conseil enregistré le ${dayFr(m.at)}.${gone && picks.length ? ' Une bouteille conseillée n’est plus en cave.' : ''}</p><div class="actions"><button class="btn small" data-again>Redemander à l'IA</button></div>${AI.getKey() ? modelSwitch('repas', stocked().length) : ''}</section>`;
     $('[data-again]', out).onclick = run;
     fillPhotos(out);
   };
   const run = async () => {
     if (!AI.getKey()) return openKey(() => { if (d.isConnected) run(); });
-    const wines = S.state.wines.filter(L.qty);
+    const wines = stocked();
     if (!wines.length) { out.innerHTML = "<p>Ta cave est vide pour l'instant.</p>"; return; }
-    out.innerHTML = '<section class="ai busy"><p>Claude regarde ce que tu as en cave…</p><div class="load"></div></section>';
+    const me = ctl = new AbortController();
+    out.innerHTML = `<section class="ai busy"><p>Claude regarde ce que tu as en cave…</p><div class="load"></div>${modelSwitch('repas', wines.length)}<p class="hint">Changer de modèle relance la recherche.</p></section>`;
     try {
-      const { picks, advice } = await AI.pair({ meal, wines, signal: ctl.signal });
-      if (!d.isConnected) return;
+      const { picks, advice } = await AI.pair({ meal, wines, signal: me.signal });
+      if (!d.isConnected || ctl !== me) return;
+      ctl = null;
       const m = { meal, at: Date.now(), advice, picks: picks.map((p) => ({ wineId: p.wine.id, why: p.why, serving: p.serving })) };
       S.state.meals = [...S.state.meals.filter((x) => x !== known()), m].slice(-20);
       commit();
       show(m);
     } catch (e) {
-      if (!d.isConnected || e.code === 'abort') return;
-      out.innerHTML = `<section class="ai warn"><p>${esc(e.message || "La recherche n'a pas fonctionné.")}</p><div class="actions"><button class="btn small" data-again>Réessayer</button>${e.code === 'auth' ? '<button class="btn small" data-key>Changer la clé</button>' : ''}</div></section>`;
+      if (!d.isConnected || ctl !== me || e.code === 'abort') return;
+      ctl = null;
+      out.innerHTML = `<section class="ai warn"><p>${esc(e.message || "La recherche n'a pas fonctionné.")}</p><div class="actions"><button class="btn small" data-again>Réessayer</button>${e.code === 'auth' ? '<button class="btn small" data-key>Changer la clé</button>' : ''}</div>${modelSwitch('repas', wines.length)}</section>`;
       $('[data-again]', out).onclick = run;
       if (e.code === 'auth') $('[data-key]', out).onclick = () => openKey(() => { if (d.isConnected) run(); });
     }
@@ -533,10 +628,10 @@ async function open3d() {
   $('[data-b]', d).onclick = () => d.tryClose(); $('[data-x]', d).onclick = () => d.close();
   const onState = ({ state, cellar: c, shelfData: s, wine: w }) => {
     d.place = s && { rack: c.name, shelf: s.name };
-    title.textContent = { home: 'Choisis ta cave', open: c?.name, shelf: s?.label, bottle: s?.label }[state];
+    title.textContent = { home: 'Choisis ta cave', open: c?.name, shelf: c?.casier ? c.name : s?.label, bottle: c?.casier ? c.name : s?.label }[state];
     panel.innerHTML = state === 'home' ? `<div class="c3d-row">${cellars.map((x, i) => `<button class="pill" data-c="${i}"><b>${esc(x.name)}</b>${x.qty} / ${x.cap} bouteilles</button>`).join('')}</div>`
       : state === 'open' ? `<p>Touche une clayette</p><div class="c3d-row">${c.shelves.map((x, i) => `<button class="pill" data-s="${i}"><b>${esc(x.label)}</b>${x.qty ? (x.cap ? `${x.qty} / ${x.cap}` : bottles(x.qty)) : 'vide'}</button>`).join('')}</div>`
-      : state === 'shelf' ? `<p>${s.qty ? `${bottles(s.qty)}. Touche une bouteille pour la prendre.` : 'Cette clayette est vide.'}</p><div class="c3d-row">${s.items.map((x) => `<button class="pill" data-w="${x.wine.id}" data-color="${x.wine.color}"><b><i></i>${esc(L.fullName(x.wine))}</b>${bottles(x.qty)}</button>`).join('')}</div>`
+      : state === 'shelf' ? `<p>${s.qty ? `${bottles(s.qty)}. Touche une bouteille pour la prendre.` : c.casier ? 'Ce casier est vide.' : 'Cette clayette est vide.'}</p><div class="c3d-row">${s.items.map((x) => `<button class="pill" data-w="${x.wine.id}" data-color="${x.wine.color}"><b><i></i>${esc(L.fullName(x.wine))}</b>${bottles(x.qty)}</button>`).join('')}</div>`
       : `<div class="c3d-card">${w.photo ? bottle(w) : ''}<div><h3>${esc(L.fullName(w))}</h3><p>${esc([w.producer, w.region].filter(Boolean).join(' · '))}</p><p class="tags">${badge(w)}${priceText(w) ? `<span>${priceText(w)}</span>` : ''}</p></div></div>
         <div class="actions"><button class="btn" data-b2>Reposer</button><button class="btn" data-wine="${w.id}">Voir la fiche</button><button class="btn main" data-drink="${w.id}">Sortir</button></div>`;
     fillPhotos(panel);
@@ -589,14 +684,17 @@ async function doExport() {
   setTimeout(() => URL.revokeObjectURL(a.href), 60000);
   toast('Sauvegarde téléchargée');
 }
+const usd = (v) => `${v.toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: v < 0.1 ? 3 : 2 })} $`;
 function openBackup() {
   const key = AI.getKey(), cost = AI.totalCost();
   const d = sheet('Réglages', `<h3>Sommelier Claude</h3>
-    ${key ? `<fieldset class="seg"><legend>Qualité de l'analyse</legend>${Object.entries(AI.MODELS).map(([k, m]) => `<label><input type="radio" name="mode" value="${k}"${AI.getMode() === k ? ' checked' : ''}><span>${m.label}</span></label>`).join('')}</fieldset>
-      <p class="hint">« Plus précis » coûte environ vingt fois plus : à garder pour une étiquette difficile. Dépensé sur cet appareil : environ ${cost.toLocaleString('fr-FR', { maximumFractionDigits: 3, minimumFractionDigits: 2 })} $.</p>
+    ${key ? `${modelSwitch()}<p class="hint" data-modelinfo>${modelInfo()}</p>
+      <div class="credit"><p>Dépensé avec cet appareil : <b>${usd(cost)}</b></p><p data-left></p>
+        <label class="field"><span>Mon solde Claude ($)</span><input data-credit inputmode="decimal" maxlength="10" placeholder="Ex. 5" value=""></label>
+        <p class="hint">Claude ne laisse pas une appli lire ton solde. Regarde-le sur <a href="https://platform.claude.com/settings/billing" target="_blank" rel="noopener">ta page de facturation</a>, écris-le ici, et l'appli retire ce qu'elle dépense.</p></div>
       <div class="actions"><button class="btn" data-setkey>Changer la clé</button><button class="btn danger-txt" data-rmkey>Retirer la clé</button></div>`
     : `<p>Connecte Claude pour remplir tes fiches à partir d'une photo et trouver le bon vin pour ton repas.</p><button class="btn wide" data-setkey>Connecter Claude</button>`}
-    <h3>Mes caves</h3>${S.state.cellars.map((c, i) => `<div class="cellar-edit"><input data-cellar-name="${esc(c.name)}" maxlength="40" aria-label="Nom de la cave" value="${esc(c.name)}"><div class="two"><label class="field"><small>Clayettes</small><input type="number" inputmode="numeric" min="1" max="12" data-size="shelves" data-i="${i}" value="${c.shelves}"></label><label class="field"><small>Bouteilles au total</small><input type="number" inputmode="numeric" min="1" max="2000" data-size="cap" data-i="${i}" value="${c.cap}"></label></div></div>`).join('')}
+    <h3>Mes caves</h3>${S.state.cellars.map((c, i) => `<div class="cellar-edit"><input data-cellar-name="${esc(c.name)}" maxlength="40" aria-label="Nom de la cave" value="${esc(c.name)}">${c.shelves ? '<div class="two">' : '<p class="hint">Casier à bouteilles, sans clayette</p><div>'}${c.shelves ? `<label class="field"><small>Clayettes</small><input type="number" inputmode="numeric" min="1" max="12" data-size="shelves" data-i="${i}" value="${c.shelves}"></label>` : ''}<label class="field"><small>Bouteilles au total</small><input type="number" inputmode="numeric" min="1" max="2000" data-size="cap" data-i="${i}" value="${c.cap}"></label></div></div>`).join('')}
     <h3 hidden>Ouverture</h3><label class="check" hidden><input type="checkbox" data-intro${introOn() ? ' checked' : ''}><span>Jouer l'animation d'entrée</span></label>
     <h3>Sauvegarde</h3><p>Ta cave est enregistrée seulement sur cet appareil. Garde une copie de temps en temps, surtout avant de changer de téléphone ou de désinstaller l'appli.</p>
     <button class="btn main wide" data-exp${S.state.wines.length ? '' : ' disabled'}>Exporter ma cave</button><p class="hint">Un fichier avec tes vins, tes photos et ton journal, à envoyer par mail ou à ranger dans ton Drive.</p>
@@ -618,7 +716,16 @@ function openBackup() {
       i.dataset.cellarName = name; commit();
     };
   });
-  $$('[name=mode]', d).forEach((r) => { r.onchange = () => AI.setMode(r.value); });
+  if (key) $('[data-credit]', d).onchange = (e) => {
+    const v = L.parseNumber(e.target.value.replace('$', ''));
+    if (e.target.value.trim() && v === null) { e.target.value = ''; return toast('Écris un montant, par exemple 5'); }
+    AI.setCredit(v); showCredit();
+  };
+  const showCredit = () => {
+    const c = AI.getCredit(), box = $('[data-left]', d); if (!box) return;
+    box.innerHTML = c ? `<strong>${usd(Math.max(0, c.left))}</strong> restants environ, soit ${Math.max(0, Math.floor(c.left / AI.estimate(AI.getMode()))).toLocaleString('fr-FR')} photos avec ce modèle.<div class="fill"><i style="width:${Math.max(0, Math.min(100, 100 * c.left / (c.amount || 1)))}%"></i></div><small>Depuis le solde noté le ${dayFr(c.at)}. Ne compte pas ce que tu dépenses avec d'autres applis.</small>` : '';
+  };
+  showCredit(); d.addEventListener('model', showCredit);
   $('[data-setkey]', d).onclick = () => { d.close(); openKey(); };
   if (key) $('[data-rmkey]', d).onclick = () => { AI.setKey(''); d.close(); toast('Clé retirée de cet appareil'); };
   $('[data-exp]', d).onclick = async (e) => {
@@ -663,6 +770,10 @@ document.addEventListener('click', async (e) => {
   else if (s.log) openLog(s.log);
   else if (s.chip) { ui.color = ui.color === s.chip ? '' : s.chip; $$('[data-chip]').forEach((c) => c.setAttribute('aria-pressed', c.dataset.chip === ui.color)); renderResults(); }
   else if ('reset' in s) { ui.q = ui.color = ui.region = ui.rack = ''; render(); }
+  else if (s.gran) { Object.assign(ui, { gran: s.gran, back: 0, sel: -1 }); press('gran', s.gran); drawDash(); }
+  else if (s.evo) { ui.evo = s.evo; press('evo', s.evo); drawDash(); }
+  else if (s.page) { ui.back = Math.max(0, ui.back + Number(s.page)); ui.sel = -1; drawDash(); }
+  else if ('reprice' in s) reprice(b);
   else if ('more' in s) { ui.histMax += 50; render(); }
   else if (s.delete) {
     const w = wineById(s.delete), n = L.qty(w);
