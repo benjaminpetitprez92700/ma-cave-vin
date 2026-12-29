@@ -6,6 +6,7 @@ import { LAND, RIVERS } from './france.js';
 const K = 50, W = 2048, wx = (u) => (u - 500) / K; // la carte fait 20 unités de côté
 const picture = (src) => new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = no; i.src = src; });
 
+const STAY = 6500; // temps pour lire le résumé d'une bouteille pendant le tour
 export async function createMap({ root, regions, colors, reduced, onState }) {
   const [paper, high] = await Promise.all([picture('img/france.webp'), picture('img/relief.webp')]);
   let onFrame = () => false;
@@ -101,7 +102,7 @@ export async function createMap({ root, regions, colors, reduced, onState }) {
 
   /* ----- point de vue : une cible, une distance, deux angles ----- */
   const eye = { x: 0, z: 0, d: 40, az: 0, el: 1 };
-  let state = 'home', cur = null, held = null, spin = null, busy = false, touring = 0;
+  let state = 'home', cur = null, held = null, spin = null, busy = false, touring = null;
   const homeEye = () => { const wide = cam.aspect > 1; return { x: 0.45, z: wide ? 1.1 : 1.5, d: wide ? fit(20, 17.5) : fit(21.4, 20), az: 0, el: wide ? 0.95 : 1.2 }; };
   const nearEye = (r) => {
     let x0 = wx(r.cx) - 1.2, x1 = x0 + 2.4, z0 = wx(r.cy) - 1.2, z1 = z0 + 2.4;
@@ -118,7 +119,7 @@ export async function createMap({ root, regions, colors, reduced, onState }) {
     const a = { ...eye }, far = Math.hypot(to.x - a.x, to.z - a.z);
     return tween(ms, (k) => { for (const n in to) eye[n] = a[n] + (to[n] - a[n]) * k; eye.d += Math.sin(Math.PI * k) * far * (state === 'region' ? 0.35 : 0); place(); });
   };
-  const emit = () => onState({ state, region: cur, wine: held?.userData.wine, touring: !!touring });
+  const emit = () => onState({ state, region: cur, wine: held?.userData.wine, touring: touring && { i: touring.i, n: touring.list.length, paused: touring.paused, ms: STAY, used: touring.used || 0, wait: touring.wait } });
   const act = (fn) => async (...a) => { if (busy || S.dead) return; busy = true; try { await fn(...a); } finally { busy = false; } };
   // montre les bouteilles voulues à la bonne taille ; les autres rentrent sous terre
   const arrange = (r, ms) => Promise.all(bottles.map((b, i) => {
@@ -142,8 +143,8 @@ export async function createMap({ root, regions, colors, reduced, onState }) {
   const take = act(async (wineId) => {
     const b = bottles.find((x) => x.userData.region === cur && x.userData.wine.id === wineId); if (state !== 'region' || !b) return;
     held = b; state = 'bottle'; tags.replaceChildren(); emit(); b.userData.label.material = labelMat(b.userData.wine, 1);
-    const d = fit(2.6, 4.9) * NEAR, dir = look.clone().sub(cam.position).normalize(), up = new T.Vector3(0, 1, 0).applyQuaternion(cam.quaternion);
-    const p = cam.position.clone().addScaledVector(dir, d).addScaledVector(up, -NEAR), a = b.position.clone(), q0 = b.quaternion.clone(), q1 = cam.quaternion.clone().multiply(new T.Quaternion().setFromAxisAngle(new T.Vector3(0, 1, 0), Math.PI));
+    const size = b.userData.k, d = fit(2.6, 6.2) * NEAR * size, dir = look.clone().sub(cam.position).normalize(), up = new T.Vector3(0, 1, 0).applyQuaternion(cam.quaternion);
+    const p = cam.position.clone().addScaledVector(dir, d).addScaledVector(up, -0.45 * NEAR * size), a = b.position.clone(), q0 = b.quaternion.clone(), q1 = cam.quaternion.clone().multiply(new T.Quaternion().setFromAxisAngle(new T.Vector3(0, 1, 0), Math.PI));
     veil.visible = true; veil.position.copy(cam.position).addScaledVector(dir, d + 0.45); veil.quaternion.copy(cam.quaternion); key.position.copy(cam.position).add(new T.Vector3(-0.8, 0.4, 0).applyQuaternion(cam.quaternion));
     await tween(1200, (k) => { b.position.lerpVectors(a, p, k); b.position.y += Math.sin(Math.PI * k) * 0.35; b.quaternion.slerpQuaternions(q0, q1, k); veil.material.opacity = 0.66 * k; key.intensity = 3.4 * k; });
     const pivot = new T.Group(); pivot.position.copy(p); pivot.quaternion.copy(cam.quaternion); scene.add(pivot); pivot.attach(b);
@@ -155,16 +156,32 @@ export async function createMap({ root, regions, colors, reduced, onState }) {
     await tween(900, (k) => { b.position.lerpVectors(a, b.userData.near, k); b.quaternion.slerpQuaternions(q0, q1, k); veil.material.opacity = 0.66 * (1 - k); key.intensity = 3.4 * (1 - k); });
     veil.visible = false; label(cur);
   });
-  const stop = () => { if (!touring) return; clearTimeout(touring); touring = 0; emit(); };
+  const stop = () => { if (!touring) return; const t = touring; touring = null; t.wake?.(); emit(); };
   const open = (id) => { stop(); return go(id); };
   // le tour des vignobles : de proche en proche en partant du nord
   async function tour() {
     if (busy || touring || !filled.length) return;
     const rest = [...filled].sort((a, b) => a.y - b.y), path = [rest.shift()];
     while (rest.length) { const l = path.at(-1); rest.sort((a, b) => Math.hypot(a.x - l.x, a.y - l.y) - Math.hypot(b.x - l.x, b.y - l.y)); path.push(rest.shift()); }
-    const next = async (i) => { if (S.dead || !touring) return; if (i < path.length) { await go(path[i].id); if (touring) touring = setTimeout(() => next(i + 1), 2300); } else { touring = 0; home(); } };
-    touring = 1; next(0);
+    // dans chaque vignoble, jusqu'à trois vins se lèvent l'un après l'autre
+    const me = touring = { i: 0, paused: false, wait: false, wake: null, used: 0, list: path.flatMap((r) => [...r.wines].sort((a, b) => b.qty - a.qty).slice(0, 3).map((x) => ({ r, wine: x.wine.id }))) };
+    const on = () => !S.dead && touring === me;
+    const rest1 = async (ms) => { // attente que « Pause » arrête et que « Suivante » coupe
+      me.used = 0; me.skip = false;
+      while (on() && me.used < ms && !me.skip) { let id; me.t0 = me.paused ? 0 : performance.now(); await new Promise((ok) => { me.wake = ok; if (!me.paused) id = setTimeout(() => { me.used = ms; ok(); }, ms - me.used); }); clearTimeout(id); me.wake = null; }
+    };
+    for (; me.i < me.list.length && on(); me.i++) {
+      const { r, wine } = me.list[me.i];
+      if (state === 'bottle') await putBack();
+      if (on() && (state !== 'region' || cur !== r)) { await go(r.id); if (on()) await rest1(700); }
+      if (on()) await take(wine);
+      if (on()) { me.wait = true; me.used = 0; emit(); await rest1(STAY); me.wait = false; }
+    }
+    if (!on()) return;
+    touring = null; if (state === 'bottle') await putBack(); await home();
   }
+  const pause = (v = !touring?.paused) => { const t = touring; if (!t || t.paused === v) return; if (v && t.wake) t.used += performance.now() - t.t0; t.paused = v; t.wake?.(); emit(); };
+  const skip = () => { const t = touring; if (!t?.wake) return; t.skip = true; t.paused = false; t.wake(); };
 
   /* ----- doigts : glisser tourne la carte, pincer ou la molette rapproche ----- */
   const fingers = new Map(), ray = new T.Raycaster(); let moved = 0, gap = 0;
@@ -172,7 +189,7 @@ export async function createMap({ root, regions, colors, reduced, onState }) {
   const span = () => { const [a, b] = [...fingers.values()]; return Math.hypot(a.x - b.x, a.y - b.y); };
   const moving = () => { limits(); place(); S.draw(); };
   el.style.touchAction = 'none';
-  el.addEventListener('pointerdown', (e) => { stop(); fingers.set(e.pointerId, { x: e.clientX, y: e.clientY }); if (fingers.size === 1) moved = 0; else { moved = 99; gap = span(); } try { el.setPointerCapture(e.pointerId); } catch { /* doigt déjà levé */ } });
+  el.addEventListener('pointerdown', (e) => { if (state === 'bottle') pause(true); else stop(); fingers.set(e.pointerId, { x: e.clientX, y: e.clientY }); if (fingers.size === 1) moved = 0; else { moved = 99; gap = span(); } try { el.setPointerCapture(e.pointerId); } catch { /* doigt déjà levé */ } });
   el.addEventListener('pointermove', (e) => {
     const f = fingers.get(e.pointerId); if (!f) return;
     const dx = e.clientX - f.x, dy = e.clientY - f.y; f.x = e.clientX; f.y = e.clientY; moved += Math.abs(dx) + Math.abs(dy);
@@ -200,6 +217,6 @@ export async function createMap({ root, regions, colors, reduced, onState }) {
   const spring = (t) => 1 + 2.2 * (t - 1) ** 3 + 1.2 * (t - 1) ** 2;
   Promise.all([fly(end, 2000), ...bottles.filter((b) => b.userData.home).map((b) => tween(750, (k) => { b.userData.s = HOME * k; b.scale.setScalar(Math.max(0.0001, HOME * k * b.userData.k)); }, { wait: 700 + b.userData.region.y * 1.1, curve: spring }))]).then(() => { busy = false; pins.hidden = false; S.draw(); });
 
-  return { open, take, tour, back() { stop(); return state === 'bottle' ? putBack() : state === 'region' ? home() : null; }, get state() { return state; }, get busy() { return busy; }, get touring() { return !!touring; },
-    dispose() { clearTimeout(touring); touring = 0; textures.forEach((t) => S.textures.push(t)); S.dispose(); pins.remove(); tags.remove(); } };
+  return { open, take, tour, pause, skip, back() { stop(); return state === 'bottle' ? putBack() : state === 'region' ? home() : null; }, get state() { return state; }, get busy() { return busy; }, get touring() { return !!touring; },
+    dispose() { stop(); textures.forEach((t) => S.textures.push(t)); S.dispose(); pins.remove(); tags.remove(); } };
 }

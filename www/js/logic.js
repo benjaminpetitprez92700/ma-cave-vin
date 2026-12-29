@@ -22,7 +22,7 @@ const defaults = () => CELLARS.map((c) => ({ ...c }));
 
 let seq = 0;
 export const newId = () => Date.now().toString(36) + (seq++).toString(36) + Math.random().toString(36).slice(2, 7);
-export const emptyState = () => ({ version: 1, wines: [], history: [], meals: [], menus: [], tastes: '', cellars: defaults() });
+export const emptyState = () => ({ version: 1, wines: [], history: [], meals: [], menus: [], blinds: [], tastes: '', cellars: defaults() });
 // Champs que l'IA peut remplir. On garde ce qu'elle a écrit (wine.ai) pour ne remplacer que ça quand on lui redemande.
 export const AI_FIELDS = ['name', 'producer', 'vintage', 'region', 'grapes', 'description', 'food', 'aging', 'serving', 'from', 'to'];
 
@@ -130,15 +130,28 @@ export function cleanState(raw) {
     id: validId(m.id) ? m.id : newId(), at: Number(m.at) || 0, meal: text(m.meal, 300), budget: parseNumber(m.budget), advice: text(m.advice, 1000),
     picks: (Array.isArray(m.picks) ? m.picks : []).slice(0, 4).map((p) => ({ name: text(p?.name, 200), price: parseNumber(p?.price), shop: parseNumber(p?.shop), why: text(p?.why, 1000), glass: !!p?.glass })),
   }));
+  const blinds = (Array.isArray(raw.blinds) ? raw.blinds : []).filter((g) => g && typeof g === 'object').slice(-50).map((g) => ({
+    at: Number(g.at) || 0, wineId: text(g.wineId, 60), label: text(g.label, 200), max: count(g.max),
+    players: (Array.isArray(g.players) ? g.players : []).slice(0, 8).map((p) => ({ name: text(p?.name, 20) || 'Joueur', points: Math.min(count(g.max), count(p?.points)), rating: Math.min(5, count(p?.rating)) })),
+  })).filter((g) => g.players.length);
   const cellars = cleanCellars(raw.cellars), first = cellars.find((c) => fold(c.name).includes('cuisine')) || cellars[0];
   // Une bouteille est toujours dans un endroit connu : sans cave connue, elle va dans celle de la cuisine.
   const settle = (p) => { const c = cellars.find((x) => fold(x.name) === fold(p.rack)) || first; p.rack = c.name; if (!c.shelves) p.shelf = ''; return p; };
   for (const w of wines) w.places = cleanPlaces(w.places.map(settle));
   history.forEach(settle);
   wines.forEach((w) => relabel(history, w));
-  return { version: 1, wines, history, meals, menus, tastes: text(raw.tastes, 1000), cellars };
+  return { version: 1, wines, history, meals, menus, blinds, tastes: text(raw.tastes, 1000), cellars };
 }
 
+// La vraie forme et le vrai verre selon la région : bordelaise, bourguignonne, flûte d'Alsace, champenoise (images de www/img/bottles).
+export const KINDS = ['rouge-bordeaux', 'rouge-bourgogne', 'blanc-bordeaux', 'blanc-bourgogne', 'blanc-flute', 'rose-bordeaux', 'bulles-champenoise', 'moelleux-bordeaux', 'autre-bourgogne'];
+export function bottleKind(w) {
+  const r = fold(w.region), soft = /bourgogne|beaujolais|rhone|loire|jura|savoie|bugey|auvergne/.test(r), flute = /alsace|allemagne|moselle|mosel|autriche/.test(r);
+  if (w.color === 'bulles') return 'bulles-champenoise';
+  if ((w.color === 'blanc' || w.color === 'moelleux') && flute) return 'blanc-flute';
+  if (w.color === 'rouge' || w.color === 'blanc') return `${w.color}-${soft || (w.color === 'rouge' && flute) ? 'bourgogne' : 'bordeaux'}`;
+  return { rose: 'rose-bordeaux', moelleux: 'moelleux-bordeaux' }[w.color] || 'autre-bourgogne';
+}
 export const qty = (w) => w.places.reduce((n, p) => n + p.qty, 0);
 export const qtyIn = (w, rack) => (rack ? w.places.reduce((n, p) => n + (fold(p.rack) === fold(rack) ? p.qty : 0), 0) : qty(w));
 // Réservées, et libres. Si tu as promis plus que ce qu'il reste, tout est réservé.
@@ -146,6 +159,34 @@ export const promised = (w) => w.holds.reduce((n, h) => n + h.qty, 0);
 export const held = (w) => Math.min(qty(w), promised(w));
 export const free = (w) => qty(w) - held(w);
 export function addHold(w, hold) { const n = Math.min(free(w), count(hold.qty)); if (!n) return null; const h = cleanHolds([{ ...hold, id: '', qty: n }])[0]; w.holds = cleanHolds([...w.holds, h]); return h; }
+// Change l'occasion, la date ou le nombre d'une réservation existante.
+export function editHold(w, id, { label, date, qty: n }) {
+  const h = w.holds.find((x) => x.id === id); if (!h) return null;
+  const c = cleanHolds([{ id, label, date, qty: Math.max(1, Math.min(h.qty + free(w), count(n))) }])[0]; w.holds = cleanHolds(w.holds.map((x) => (x.id === id ? c : x))); return c;
+}
+export const allHolds = (state) => state.wines.flatMap((w) => w.holds.map((h) => ({ w, h }))).sort((a, b) => (a.h.date || '9').localeCompare(b.h.date || '9'));
+
+/* ---------- calendrier ---------- */
+const iso = (y, m, d) => today(new Date(y, m - 1, d, 12));
+// Les jours d'un mois, avec des cases vides pour commencer un lundi.
+export function monthGrid(y, m) {
+  const pad = (new Date(y, m - 1, 1, 12).getDay() + 6) % 7, n = new Date(y, m, 0, 12).getDate();
+  return [...Array(pad).fill(''), ...Array.from({ length: n }, (_, i) => iso(y, m, i + 1))];
+}
+export function easter(y) { // calcul grégorien
+  const a = y % 19, b = Math.floor(y / 100), c = y % 100, d = Math.floor(b / 4), e = b % 4, g = Math.floor((8 * b + 13) / 25), h = (19 * a + b - d - g + 15) % 30, i = Math.floor(c / 4), k = c % 4, l = (32 + 2 * e + 2 * i - h - k) % 7, q = Math.floor((a + 11 * h + 19 * l) / 433), m = Math.floor((h + l - 7 * q + 90) / 25);
+  return iso(y, m, (h + l - 7 * q + 33 * m + 19) % 32);
+}
+// Les fêtes où l'on ouvre une belle bouteille.
+export function feasts(y) {
+  const nth = (m, day, n) => { const f = new Date(y, m - 1, 1, 12).getDay(); return iso(y, m, 1 + ((day - f + 7) % 7) + 7 * (n - 1)); };
+  const paques = easter(y), pente = new Date(paques + 'T12:00'); pente.setDate(pente.getDate() + 49);
+  const lastSunday = nth(6, 0, 1), may = new Date(lastSunday + 'T12:00'); may.setDate(may.getDate() - 7); // dernier dimanche de mai, sauf Pentecôte
+  return [[iso(y, 1, 1), 'Nouvel An'], [iso(y, 2, 14), 'Saint-Valentin'], [paques, 'Pâques'], [today(may) === today(pente) ? lastSunday : today(may), 'Fête des mères'], [nth(6, 0, 3), 'Fête des pères'], [iso(y, 7, 14), '14 juillet'], [nth(11, 4, 3), 'Beaujolais nouveau'], [iso(y, 12, 24), 'Réveillon de Noël'], [iso(y, 12, 25), 'Noël'], [iso(y, 12, 31), 'Saint-Sylvestre']].map(([date, name]) => ({ date, name }));
+}
+export function nextFeasts(n = 4, from = today()) { const y = Number(from.slice(0, 4)); return [...feasts(y), ...feasts(y + 1)].filter((f) => f.date > from && !['Beaujolais nouveau', '14 juillet', 'Noël'].includes(f.name)).slice(0, n); }
+export const nextSaturday = (from = today()) => { const d = new Date(from + 'T12:00'); d.setDate(d.getDate() + (((6 - d.getDay() + 7) % 7) || 7)); return today(d); };
+
 export const dropHold = (w, id) => { w.holds = w.holds.filter((h) => h.id !== id); };
 export const cellarNames = (state) => state.cellars.map((c) => c.name);
 export const cellarOf = (state, name) => state.cellars.find((c) => fold(c.name) === fold(name)) || state.cellars[0];
@@ -252,11 +293,14 @@ export function undo(state, entryId) {
 
 const inShelf = (c, shelf) => Array.from({ length: c.shelves }, (_, i) => String(i + 1)).includes(shelf);
 // Les caves, avec toutes leurs clayettes (même vides). Ce qui n'a pas de clayette valable va dans « À ranger ».
+// held : combien de bouteilles de ce vin, à cet endroit, sont mises de côté.
 export function layout(state) {
+  const left = new Map(state.wines.map((w) => [w, held(w)]));
+  const mark = (c) => { for (const x of c.shelves.flatMap((s) => s.items)) { x.held = Math.min(x.qty, left.get(x.wine)); left.set(x.wine, left.get(x.wine) - x.held); } return c; };
   return state.cellars.map((c) => {
     if (!c.shelves) {
       const items = state.wines.map((w) => ({ wine: w, qty: qtyIn(w, c.name) })).filter((x) => x.qty), n = items.reduce((a, x) => a + x.qty, 0);
-      return { ...c, casier: true, qty: n, shelves: [{ name: '', label: 'Casier', cap: c.cap, qty: n, items }] };
+      return mark({ ...c, casier: true, qty: n, shelves: [{ name: '', label: 'Casier', cap: c.cap, qty: n, items }] });
     }
     const room = Math.round(c.cap / c.shelves);
     const shelves = Array.from({ length: c.shelves }, (_, i) => ({ name: String(i + 1), label: `Clayette ${i + 1}`, cap: room, qty: 0, items: [] }));
@@ -267,7 +311,7 @@ export function layout(state) {
       s.qty += p.qty; if (same) same.qty += p.qty; else s.items.push({ wine: w, qty: p.qty });
     }
     if (rest.qty) shelves.push(rest);
-    return { ...c, qty: shelves.reduce((n, x) => n + x.qty, 0), shelves };
+    return mark({ ...c, qty: shelves.reduce((n, x) => n + x.qty, 0), shelves });
   });
 }
 // Range dans une clayette tout ce qu'un vin a « à ranger » dans cette cave.

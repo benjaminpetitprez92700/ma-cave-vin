@@ -4,6 +4,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import * as L from '../www/js/logic.js';
 import * as G from '../www/js/geo.js';
 import * as T from '../www/js/taste.js';
+import * as B from '../www/js/blind.js';
 import * as D from '../www/js/dash.js';
 
 const wine = (o = {}) => L.cleanWine({ name: 'Test', color: 'rouge', vintage: 2018, ...o });
@@ -183,4 +184,32 @@ test('goûts : appris des notes, sans avis pas de score', () => {
   assert.equal(T.match({ ...s, history: [] }, w[0]), null);
   const t = T.summary(s); for (const x of ['Pas trop de bois', 'fruité', 'trop acide', 'Super', 'Rhône 5.0/5']) assert.ok(t.includes(x), x);
   assert.equal(T.summary(L.emptyState()), '');
+});
+test('calendrier : semaines, Pâques et fêtes', () => {
+  assert.equal(L.easter(2026), '2026-04-05'); assert.equal(L.easter(2027), '2027-03-28'); assert.equal(L.easter(2038), '2038-04-25');
+  const g = L.monthGrid(2026, 12); assert.equal(g.indexOf('2026-12-01'), 1); assert.equal(g.at(-1), '2026-12-31'); // mardi
+  assert.equal(L.monthGrid(2028, 2).filter(Boolean).length, 29);
+  const f = (y, n) => L.feasts(y).find((x) => x.name === n).date;
+  assert.equal(f(2026, 'Fête des mères'), '2026-05-31'); assert.equal(f(2023, 'Fête des mères'), '2023-06-04'); assert.equal(f(2026, 'Fête des pères'), '2026-06-21'); assert.equal(f(2026, 'Beaujolais nouveau'), '2026-11-19');
+  assert.equal(L.nextFeasts(2, '2026-12-29')[0].name, 'Saint-Sylvestre'); assert.equal(L.nextSaturday('2026-12-29'), '2027-01-02'); assert.equal(L.nextSaturday('2027-01-02'), '2027-01-09');
+});
+test('changer une réservation sans dépasser le stock', () => {
+  const w = L.cleanWine({ name: 'x', places: [{ qty: 3 }] }), h = L.addHold(w, { label: 'Noël', qty: 1, date: '2030-12-24' }); L.addHold(w, { label: 'Paul', qty: 1 });
+  L.editHold(w, h.id, { label: 'Pâques', date: '2030-04-21', qty: 9 }); const n = w.holds.find((x) => x.id === h.id); assert.deepEqual([n.label, n.date, n.qty], ['Pâques', '2030-04-21', 2]); assert.equal(L.free(w), 0);
+  assert.deepEqual(L.allHolds({ wines: [w] }).map((x) => x.h.label), ['Pâques', 'Paul']);
+});
+test('à l’aveugle : une seule bonne réponse, points, palmarès', () => {
+  for (const color of Object.keys(L.COLORS)) for (let k = 0; k < 40; k++) {
+    const w = L.cleanWine({ name: 'x', color, region: 'Vallée du Rhône', grapes: 'Syrah 90 %, viognier', vintage: '2019', price: 28, places: [{ qty: 1 }] }), qs = B.questions(w);
+    assert.equal(qs.length, 4); assert.equal(B.total(qs), 11);
+    for (const q of qs) { assert.equal(new Set(q.options.map((o) => o.text)).size, 4, color + q.key); assert.equal(q.options.filter((o) => o.points === q.max).length, 1); const h = B.hint(q); assert.equal(h.length, 2); assert.ok(!h.includes(B.right(q))); }
+    assert.equal(B.right(qs[0]).text, 'Vallée du Rhône'); assert.ok(!qs[1].options.some((o) => o.text === 'Viognier')); assert.equal(B.right(qs[2]).text, '2019'); assert.ok(qs[2].options.every((o) => +o.text <= new Date().getFullYear() + 1)); assert.equal(B.right(qs[3]).text, 'De 15 à 30 €');
+  }
+  assert.equal(B.earned({ points: 3 }, true), 2); assert.deepEqual(B.names('Paul, Julie et Sam, paul,'), ['Paul', 'Julie', 'Sam']);
+  const s = L.cleanState({ wines: [{ name: 'vide', places: [{ qty: 1 }] }, { name: 'ok', region: 'Loire', vintage: 2020, places: [{ qty: 1 }] }], blinds: [{ max: 10, players: [{ name: 'Paul', points: 5 }, { name: 'Julie', points: 99 }] }, { max: 10, players: [{ name: 'paul', points: 9 }] }, { players: 'x' }] });
+  assert.deepEqual(B.playable(s).map((w) => w.name), ['ok']); assert.equal(s.blinds.length, 2); assert.deepEqual(B.honours(s).map((x) => [x.name, x.pct]), [['Julie', 100], ['Paul', 70]]);
+});
+test('les bouteilles réservées sont repérées dans la cave, sans en compter deux fois', () => {
+  const s = L.cleanState({ wines: [{ name: 'x', places: [{ rack: 'Cave cuisine', shelf: '1', qty: 2 }, { rack: 'Garage', qty: 3 }], holds: [{ label: 'Noël', qty: 3 }] }, { name: 'y', places: [{ rack: 'Garage', qty: 1 }] }] });
+  assert.deepEqual(L.layout(s).flatMap((c) => c.shelves.flatMap((x) => x.items.map((i) => i.held))), [2, 1, 0]);
 });

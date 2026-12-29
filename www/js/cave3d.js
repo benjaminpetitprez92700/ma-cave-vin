@@ -46,13 +46,13 @@ export function createCellar({ root, cellars, colors, reduced, onState }) {
     pane: new T.MeshPhysicalMaterial({ color: 0x8c96a0, transparent: true, opacity: 0.13, roughness: 0.03, metalness: 0, clearcoat: 1, envMapIntensity: 2.2, depthWrite: false }),
     led: new T.MeshBasicMaterial({ color: new T.Color(0xffd9a3).multiplyScalar(0.25) }),
   };
-  const { makeBottle, labelMat, labelG, labelDown, mesh, box, textures } = bottleKit(colors);
+  const { makeBottle, labelMat, mesh, box, textures } = bottleKit(colors);
   textures.push(...wood);
 
   // chaque vin est visible au moins une fois, puis on complète avec les quantités
   const spread = (items, max) => {
     const list = items.slice(0, max); let room = max - list.length;
-    return list.flatMap((x) => { const more = Math.min(room, x.qty - 1); room -= more; return Array(more + 1).fill(x.wine); });
+    return list.flatMap((x) => { const more = Math.min(room, x.qty - 1); room -= more; return Array.from({ length: more + 1 }, (_, k) => ({ w: x.wine, held: k < x.held })); });
   };
   function buildRack(c, { slots, cols, rows, W, D }) {
     const g = new T.Group(), H = rows * CELL + 0.12, s = c.shelves[0];
@@ -65,8 +65,8 @@ export function createCellar({ root, cellars, colors, reduced, onState }) {
     const pt = plateTexture(c.name, `${s.qty} / ${c.cap}`); textures.push(pt);
     mesh(box, [M.steel, M.steel, M.steel, M.steel, new T.MeshBasicMaterial({ map: pt, color: 0xcccccc }), M.steel], g, 0, H + 0.3, D / 2 - 0.3, 2.9, 0.45, 0.06, false);
     const lamps = [-1, 1].map((k) => { const l = new T.PointLight(0xffd0a0, 0, H * 2 + 6, 1.4); l.position.set(k * W * 0.35, H * 0.8, D / 2 + 3); g.add(l); return l; });
-    const bottles = spread(s.items, slots.length).map((w, k) => {
-      const b = makeBottle(w); b.rotation.x = Math.PI / 2; b.position.set(slots[k].x, slots[k].y, -1.55); b.userData.home = b.position.clone(); g.add(b); return b;
+    const bottles = spread(s.items, slots.length).map(({ w, held }, k) => {
+      const b = makeBottle(w, held); b.rotation.x = Math.PI / 2; b.position.set(slots[k].x, slots[k].y, -1.55); b.userData.home = b.position.clone(); g.add(b); return b;
     });
     return { ...c, g, door: null, H, W, D, top: 0, led: M.led.clone(), lamps, shelves: [{ ...s, g, bottles }] };
   }
@@ -96,8 +96,8 @@ export function createCellar({ root, cellars, colors, reduced, onState }) {
       mesh(box, [M.steel, M.steel, M.steel, M.steel, new T.MeshBasicMaterial({ map: pt, color: 0xcccccc }), M.steel], sg, 0, 0.03, DEPTH / 2 - 0.345, 1.92, 0.3, 0.03, false);
       const all = spread(s.items, slots.length);
       const first = slots.filter((o) => o.y < 0.5 && !o.d).length;
-      const bottles = all.map((w, k) => {
-        const o = slots[k], b = makeBottle(w);
+      const bottles = all.map(({ w, held }, k) => {
+        const o = slots[k], b = makeBottle(w, held);
         b.rotation.x = Math.PI / 2; b.position.set(all.length < first ? (k - (all.length - 1) / 2) * GAP : o.x, o.y, DEPTH / 2 - 3.62 - o.d * 3.06);
         b.userData.home = b.position.clone(); b.userData.rear = !!o.d; b.visible = !o.d; sg.add(b); return b;
       });
@@ -165,9 +165,9 @@ export function createCellar({ root, cellars, colors, reduced, onState }) {
     await Promise.all([view(1200, 'shelf'), num(1200, 0, 1, (k) => { s.g.position.z = out * k; }),
       ...s.bottles.map((b, k) => tween(1200, (t) => { b.rotation.y = Math.sin(t * Math.PI * 3 + k) * 0.05 * (1 - t); }))]); // les bouteilles roulent un peu
   });
-  function slot() { // devant l'objectif
-    const d = fit(2.6, 4.9), dir = look.clone().sub(cam.position).normalize(), up = new T.Vector3(0, 1, 0).applyQuaternion(cam.quaternion);
-    return { p: cam.position.clone().addScaledVector(dir, d).addScaledVector(up, -1.0), d, dir };
+  function slot() { // devant l'objectif, plus loin pour un grand format
+    const big = Math.max(1, held?.userData.k || 1), d = fit(2.6, 6) * big, dir = look.clone().sub(cam.position).normalize(), up = new T.Vector3(0, 1, 0).applyQuaternion(cam.quaternion);
+    return { p: cam.position.clone().addScaledVector(dir, d).addScaledVector(up, -0.4 * big), d, dir };
   }
   const take = act(async (wineId, bottle) => {
     if (state !== 'shelf') return;
@@ -184,7 +184,7 @@ export function createCellar({ root, cellars, colors, reduced, onState }) {
     await tween(1250, (k) => {
       b.position.set(0, 0, 0).addScaledVector(a, (1 - k) ** 2).addScaledVector(mid, 2 * k * (1 - k)).addScaledVector(p, k * k);
       b.quaternion.slerpQuaternions(q0, q1, k);
-      if (k > 0.5 && !flipped) { flipped = true; b.userData.label.geometry = labelG; }
+      if (k > 0.5 && !flipped) { flipped = true; b.userData.label.geometry = b.userData.form.labelUp; }
       veil.material.opacity = 0.62 * k; key.intensity = 34 * k;
     });
     // un pivot aligné sur l'objectif permet de faire tourner la bouteille bien droite
@@ -197,7 +197,7 @@ export function createCellar({ root, cellars, colors, reduced, onState }) {
     let flipped = false; held = null; state = 'shelf'; emit();
     await tween(950, (k) => {
       b.position.set(0, 0, 0).addScaledVector(a, (1 - k) ** 2).addScaledVector(mid, 2 * k * (1 - k)).addScaledVector(h, k * k); b.quaternion.slerpQuaternions(q0, q1, k);
-      if (k > 0.5 && !flipped) { flipped = true; b.userData.label.geometry = labelDown; }
+      if (k > 0.5 && !flipped) { flipped = true; b.userData.label.geometry = b.userData.form.labelDown; }
       veil.material.opacity = 0.62 * (1 - k); key.intensity = 34 * (1 - k);
     });
     veil.visible = false;

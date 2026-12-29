@@ -1,11 +1,8 @@
 // Ce que partagent les vues 3D : la scène, les bouteilles, leurs étiquettes et les animations.
 import * as T from '../vendor/three.module.min.js';
+import { KINDS, bottleKind } from './logic.js';
 
 export const R = 0.375; // rayon d'une bouteille ; 1 unité = 10 cm
-const LOOK = {
-  rouge: { lit: 0.12, glass: 0x12220f, foil: 0x6d1026, metal: 0.55 }, blanc: { lit: 0.42, glass: 0x5f6a1e, foil: 0xc9b26a, metal: 0.7 }, rose: { lit: 0.34, glass: 0xc9604e, foil: 0xe9c6bd, metal: 0.6 },
-  bulles: { lit: 0.14, glass: 0x16301a, foil: 0xc9a24a, metal: 0.9 }, moelleux: { lit: 0.42, glass: 0x9c5410, foil: 0x3a2412, metal: 0.5 }, autre: { lit: 0.05, glass: 0x1c1d20, foil: 0x33343a, metal: 0.6 },
-};
 
 export function canvas(w, h, draw) {
   const c = document.createElement('canvas');
@@ -81,15 +78,6 @@ const labelShine = (w, tint, k) => {
   const t = canvas(512 * k, 560 * k, (g, W, H) => { g.scale(k, k); drawLabel(g, w, tint, true); const d = g.getImageData(0, 0, W, H), p = d.data; for (let i = 0; i < p.length; i += 4) { const v = p[i]; p[i] = 0; p[i + 1] = 205 - v * 0.55; p[i + 2] = v * 0.95; } g.putImageData(d, 0, 0); });
   t.colorSpace = T.NoColorSpace; return t;
 };
-// Voile de poussière et traces de doigts : sans eux, le verre a l'air en plastique.
-const dustTexture = () => {
-  const t = canvas(256, 256, (g) => {
-    g.fillStyle = 'rgb(0,26,0)'; g.fillRect(0, 0, 256, 256); let s = 11; const rnd = () => (s = (s * 16807) % 2147483647) / 2147483647;
-    for (let i = 0; i < 26; i++) { const x = rnd() * 256, y = rnd() * 256, r = 14 + rnd() * 46, f = g.createRadialGradient(x, y, 0, x, y, r); f.addColorStop(0, `rgba(0,120,0,${0.1 + rnd() * 0.16})`); f.addColorStop(1, 'rgba(0,120,0,0)'); g.fillStyle = f; for (const dx of [-256, 0, 256]) { g.save(); g.translate(dx, 0); g.fillRect(x - r, y - r, 2 * r, 2 * r); g.restore(); } }
-    for (let i = 0; i < 420; i++) { g.fillStyle = `rgba(0,${150 + rnd() * 90},0,${0.25 + rnd() * 0.4})`; g.fillRect(rnd() * 256, rnd() * 256, 1, 1); }
-  });
-  t.colorSpace = T.NoColorSpace; t.wrapS = t.wrapT = T.RepeatWrapping; return t;
-};
 // Ombre de contact sous une bouteille debout.
 export const contactTexture = () => canvas(128, 128, (g) => { const f = g.createRadialGradient(64, 64, 20, 64, 64, 64); f.addColorStop(0, 'rgba(8,2,1,.85)'); f.addColorStop(0.45, 'rgba(8,2,1,.5)'); f.addColorStop(1, 'rgba(8,2,1,0)'); g.fillStyle = f; g.fillRect(0, 0, 128, 128); });
 
@@ -97,6 +85,7 @@ export const contactTexture = () => canvas(128, 128, (g) => { const f = g.create
 const shots = {};
 export async function prepare() {
   const get = (src) => new Promise((ok) => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => ok(null); i.src = src; });
+  if (!shots.skins) { const all = await Promise.all(KINDS.map((k) => get(`img/bottles/${k}.webp`))); shots.skins = Object.fromEntries(KINDS.map((k, i) => [k, all[i]])); }
   if (!shots.wood) [shots.env, shots.wood, shots.rough] = await Promise.all(['img/env.webp', 'img/wood.webp', 'img/wood-r.webp'].map(get));
 }
 const photo = (img, srgb, rx, ry) => { const t = new T.Texture(img); t.colorSpace = srgb ? T.SRGBColorSpace : T.NoColorSpace; t.wrapS = t.wrapT = T.RepeatWrapping; t.repeat.set(rx, ry); t.anisotropy = 8; t.needsUpdate = true; return t; };
@@ -121,33 +110,63 @@ export function environment(renderer) {
 }
 
 // Bouteilles et étiquettes. up : bouteilles debout (étiquette à l'endroit), sinon couchées goulot vers nous.
+// Profils (rayon, hauteur) : les mêmes que ceux des bouteilles calculées dans Blender, dont l'image habille la forme.
+export const SHAPES = {"bordeaux":{"glass":[[0.0,0.2],[0.1,0.18],[0.19,0.1],[0.25,0.03],[0.3,0.004],[0.33,0.004],[0.358,0.022],[0.375,0.07],[0.375,0.1],[0.375,0.4],[0.375,0.7],[0.375,0.7484],[0.375,0.7969],[0.375,0.8453],[0.375,0.8938],[0.375,0.9422],[0.375,0.9907],[0.375,1.0391],[0.375,1.0876],[0.375,1.136],[0.375,1.1844],[0.375,1.2329],[0.375,1.2813],[0.375,1.3298],[0.375,1.3782],[0.375,1.4267],[0.375,1.4751],[0.375,1.5236],[0.375,1.572],[0.375,1.6204],[0.375,1.6689],[0.375,1.7173],[0.375,1.7658],[0.3748,1.8142],[0.3718,1.8627],[0.3665,1.9111],[0.3543,1.9596],[0.3358,2.008],[0.3056,2.0564],[0.2663,2.1049],[0.2292,2.1533],[0.1931,2.2018],[0.1743,2.2502],[0.1632,2.2987],[0.1558,2.3471],[0.1522,2.3956],[0.15,2.444],[0.1484,2.4924],[0.1472,2.5409],[0.1462,2.5893],[0.1453,2.6378],[0.1444,2.6862],[0.1435,2.7347],[0.1429,2.7831],[0.1423,2.8316],[0.142,2.88],[0.142,2.9],[0.15999999999999998,2.905],[0.15999999999999998,2.97],[0.148,2.985],[0.13199999999999998,3.0]],"foil":[[0.1794,2.3],[0.1809,2.303],[0.1727,2.312],[0.1661,2.3491],[0.1603,2.3861],[0.1591,2.4232],[0.1579,2.4603],[0.1568,2.4973],[0.1556,2.5344],[0.1544,2.5715],[0.1534,2.6085],[0.1528,2.6456],[0.1523,2.6827],[0.1518,2.7197],[0.1513,2.7568],[0.1507,2.7939],[0.1502,2.8309],[0.1497,2.868],[0.158,2.876],[0.1665,2.884],[0.17,2.896],[0.1705,2.93],[0.17,2.962],[0.1665,2.974],[0.1615,2.98],[0.161,2.99],[0.1605,3.004],[0.157,3.017],[0.15,3.025],[0.138,3.029],[0.08,3.03],[0.0,3.03]]},"bourgogne":{"glass":[[0.0,0.2],[0.1,0.18],[0.19,0.1],[0.25,0.03],[0.3,0.004],[0.33,0.004],[0.358,0.022],[0.375,0.07],[0.375,0.1],[0.375,0.4],[0.375,0.7],[0.375,0.7484],[0.375,0.7969],[0.375,0.8453],[0.375,0.8938],[0.375,0.9422],[0.375,0.9907],[0.375,1.0391],[0.375,1.0876],[0.375,1.136],[0.375,1.1844],[0.375,1.2329],[0.375,1.2813],[0.375,1.3298],[0.3748,1.3782],[0.3724,1.4267],[0.3683,1.4751],[0.3635,1.5236],[0.3563,1.572],[0.3471,1.6204],[0.3368,1.6689],[0.3261,1.7173],[0.3136,1.7658],[0.2998,1.8142],[0.2856,1.8627],[0.2719,1.9111],[0.2582,1.9596],[0.2443,2.008],[0.2309,2.0564],[0.2185,2.1049],[0.2074,2.1533],[0.1966,2.2018],[0.1866,2.2502],[0.178,2.2987],[0.1711,2.3471],[0.1653,2.3956],[0.1601,2.444],[0.1556,2.4924],[0.152,2.5409],[0.1496,2.5893],[0.1476,2.6378],[0.1458,2.6862],[0.1443,2.7347],[0.1431,2.7831],[0.1423,2.8316],[0.142,2.88],[0.142,2.9],[0.15999999999999998,2.905],[0.15999999999999998,2.97],[0.148,2.985],[0.13199999999999998,3.0]],"foil":[[0.1918,2.3],[0.1933,2.303],[0.185,2.312],[0.1787,2.3491],[0.1753,2.3861],[0.1719,2.4232],[0.1685,2.4603],[0.1651,2.4973],[0.1617,2.5344],[0.1583,2.5715],[0.1567,2.6085],[0.1558,2.6456],[0.1548,2.6827],[0.1538,2.7197],[0.1528,2.7568],[0.1518,2.7939],[0.1508,2.8309],[0.1498,2.868],[0.158,2.876],[0.1665,2.884],[0.17,2.896],[0.1705,2.93],[0.17,2.962],[0.1665,2.974],[0.1615,2.98],[0.161,2.99],[0.1605,3.004],[0.157,3.017],[0.15,3.025],[0.138,3.029],[0.08,3.03],[0.0,3.03]]},"flute":{"glass":[[0.0,0.2],[0.09066666666666667,0.18],[0.17226666666666668,0.1],[0.22666666666666668,0.03],[0.272,0.004],[0.2992,0.004],[0.3245866666666667,0.022],[0.34,0.07],[0.34,0.1],[0.34,0.4],[0.34,0.7],[0.34,0.7484],[0.34,0.7969],[0.34,0.8453],[0.34,0.8938],[0.34,0.9422],[0.3399,0.9907],[0.3398,1.0391],[0.3397,1.0876],[0.3395,1.136],[0.3393,1.1844],[0.3391,1.2329],[0.3388,1.2813],[0.3384,1.3298],[0.338,1.3782],[0.3366,1.4267],[0.3336,1.4751],[0.3294,1.5236],[0.3247,1.572],[0.3199,1.6204],[0.3141,1.6689],[0.3073,1.7173],[0.2999,1.7658],[0.2921,1.8142],[0.2843,1.8627],[0.2757,1.9111],[0.2666,1.9596],[0.2573,2.008],[0.248,2.0564],[0.2391,2.1049],[0.2303,2.1533],[0.2215,2.2018],[0.2128,2.2502],[0.2045,2.2987],[0.1969,2.3471],[0.19,2.3956],[0.1833,2.444],[0.1771,2.4924],[0.1713,2.5409],[0.166,2.5893],[0.1613,2.6378],[0.157,2.6862],[0.1529,2.7347],[0.1492,2.7831],[0.1459,2.8316],[0.143,2.88],[0.143,2.9],[0.16099999999999998,2.905],[0.16099999999999998,2.97],[0.149,2.985],[0.13299999999999998,3.0]],"foil":[[0.2174,2.3],[0.2189,2.303],[0.2108,2.312],[0.2044,2.3491],[0.1993,2.3861],[0.1947,2.4232],[0.1902,2.4603],[0.1856,2.4973],[0.181,2.5344],[0.1765,2.5715],[0.1719,2.6085],[0.1685,2.6456],[0.1657,2.6827],[0.1628,2.7197],[0.16,2.7568],[0.1571,2.7939],[0.1543,2.8309],[0.1514,2.868],[0.158,2.876],[0.1665,2.884],[0.17,2.896],[0.1705,2.93],[0.17,2.962],[0.1665,2.974],[0.1615,2.98],[0.161,2.99],[0.1605,3.004],[0.157,3.017],[0.15,3.025],[0.138,3.029],[0.08,3.03],[0.0,3.03]]},"champenoise":{"glass":[[0.0,0.2],[0.1,0.18],[0.19,0.1],[0.25,0.03],[0.3,0.004],[0.33,0.004],[0.358,0.022],[0.375,0.07],[0.375,0.1],[0.375,0.4],[0.375,0.7],[0.375,0.7484],[0.375,0.7969],[0.375,0.8453],[0.375,0.8938],[0.375,0.9422],[0.375,0.9907],[0.375,1.0391],[0.375,1.0876],[0.375,1.136],[0.375,1.1844],[0.375,1.2329],[0.375,1.2813],[0.3736,1.3298],[0.3704,1.3782],[0.3661,1.4267],[0.3615,1.4751],[0.3555,1.5236],[0.3481,1.572],[0.3398,1.6204],[0.3309,1.6689],[0.3216,1.7173],[0.3109,1.7658],[0.299,1.8142],[0.2866,1.8627],[0.2743,1.9111],[0.2628,1.9596],[0.2514,2.008],[0.24,2.0564],[0.2289,2.1049],[0.2187,2.1533],[0.2097,2.2018],[0.2016,2.2502],[0.194,2.2987],[0.1871,2.3471],[0.1809,2.3956],[0.1756,2.444],[0.171,2.4924],[0.1668,2.5409],[0.1632,2.5893],[0.1601,2.6378],[0.1577,2.6862],[0.1558,2.7347],[0.1541,2.7831],[0.1528,2.8316],[0.152,2.88],[0.152,2.9],[0.16999999999999998,2.905],[0.16999999999999998,2.97],[0.158,2.985],[0.142,3.0]],"foil":[[0.2797,1.92],[0.2717,1.9442],[0.265,1.9685],[0.26,1.9927],[0.2564,2.017],[0.2532,2.0412],[0.2494,2.0655],[0.2441,2.0897],[0.2372,2.1139],[0.2297,2.1382],[0.2226,2.1624],[0.217,2.1867],[0.2138,2.2109],[0.2126,2.2352],[0.2111,2.2594],[0.2083,2.2836],[0.2039,2.3079],[0.1984,2.3321],[0.193,2.3564],[0.1887,2.3806],[0.1861,2.4048],[0.1846,2.4291],[0.1836,2.4533],[0.1829,2.4776],[0.1807,2.5018],[0.1771,2.5261],[0.1731,2.5503],[0.1699,2.5745],[0.1683,2.5988],[0.1681,2.623],[0.1685,2.6473],[0.1683,2.6715],[0.1674,2.6958],[0.1652,2.72],[0.176,2.74],[0.198,2.78],[0.204,2.84],[0.204,2.95],[0.196,3.03],[0.165,3.075],[0.09,3.09],[0.0,3.09]]}};
+const ETIQ = { bordeaux: [R, 0.98, 1.02], bourgogne: [R, 0.74, 1.0], flute: [0.34, 0.76, 1.02], champenoise: [R, 0.7, 0.96] }; // étiquette : rayon, hauteur de son centre, taille
 export function bottleKit(colors, up = false) {
-  // Verre teinté et vin dedans : clair au centre, sombre sur les bords, plus transparent au-dessus du niveau du vin.
-  const dust = dustTexture(), textures = [dust]; dust.repeat.set(2, 1);
-  const tint = (m, lit) => {
+  const textures = [], skins = {}, forms = {};
+  // Une bouteille est ronde : son image ne change pas quand elle tourne. On lit donc le rendu photo selon l'angle entre
+  // la surface et l'œil, la lumière de la scène l'éclaire plus ou moins, et l'étiquette tourne par-dessus.
+  // held : bouteille réservée, sa capsule devient violette.
+  const skin = (kind, held) => {
+    const id = kind + (held ? '+' : ''); if (skins[id]) return skins[id];
+    const map = new T.Texture(shots.skins?.[kind] || undefined); map.colorSpace = T.SRGBColorSpace; map.anisotropy = 8; map.needsUpdate = !!shots.skins?.[kind]; textures.push(map);
+    const m = new T.MeshPhysicalMaterial({ color: 0xffffff, roughness: 0.16, metalness: 0, ior: 1.5, envMapIntensity: 0.7 });
     m.onBeforeCompile = (s) => {
-      s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying float vH;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvH = position.y;');
-      s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vH;').replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
-        float face = clamp(dot(normal, normalize(vViewPosition)), 0.0, 1.0), edge = pow(face, 1.4), full = smoothstep(2.53, 2.515, vH), line = smoothstep(0.02, 0.0, abs(vH - 2.525));
-        vec3 body = diffuseColor.rgb; float side = normal.x, glow = exp(-pow((side + 0.42) * 4.2, 2.0)) * 0.55 + exp(-pow((side - 0.55) * 6.0, 2.0)) * 0.35;
-        diffuseColor.rgb = mix(body * mix(0.35, 0.9, edge), body * mix(0.06, 0.72, edge) * (1.0 + glow), full) * (1.0 - 0.6 * line);
-        totalEmissiveRadiance += body * ${lit.toFixed(2)} * full * (pow(face, 3.0) * 0.45 + glow) * smoothstep(-0.2, 1.9, vH);`);
+      s.uniforms.skin = { value: map }; s.uniforms.cap = { value: held ? SHAPES[kind.split('-')[1]].foil[0][1] : 99 };
+      s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vObj; varying vec3 vAxis; varying vec3 vRad;')
+        .replace('#include <begin_vertex>', '#include <begin_vertex>\nvObj = position; vAxis = normalMatrix * vec3(0.0, 1.0, 0.0); vRad = normalMatrix * vec3(position.x, 0.0, position.z);');
+      s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nuniform sampler2D skin; uniform float cap; varying vec3 vObj; varying vec3 vAxis; varying vec3 vRad;')
+        .replace('#include <opaque_fragment>', `
+          vec3 ax = normalize(vAxis), eye = normalize(vViewPosition);
+          // goulot pointé vers l'œil : on garde des reflets droits au lieu de les ouvrir en éventail
+          vec3 across = normalize(mix(normalize(cross(ax, eye) + vec3(1e-5)), normalize(vec3(1.0, 0.0, 0.0) - ax * ax.x + vec3(1e-5)), smoothstep(0.6, 0.9, abs(dot(ax, eye)))));
+          float r0 = length(vObj.xz), turn = dot(normalize(vRad + vec3(1e-6)), across);
+          vec3 shot = texture2D(skin, vec2(0.5 + turn * r0 / 0.8, clamp(vObj.y / 3.2, 0.004, 0.945))).rgb;
+          if (vObj.y > cap) shot = vec3(0.30, 0.13, 0.95) * (0.22 + 1.5 * dot(shot, vec3(0.5, 0.35, 0.15))) + vec3(0.5) * smoothstep(0.35, 0.9, dot(shot, vec3(0.3333)));
+          float lum = dot(totalDiffuse, vec3(0.3333)), level = 0.05 + 1.25 * (1.0 - exp(-1.5 * lum));
+          outgoingLight = (shot + shot * shot * shot * 0.7) * level + totalSpecular * 0.4;
+          #include <opaque_fragment>`);
     };
-    return m;
+    return (skins[id] = m);
   };
-  const bottleMats = Object.fromEntries(Object.entries(LOOK).map(([k, l]) => [k, {
-    glass: tint(new T.MeshPhysicalMaterial({ color: l.glass, roughness: 0.55, roughnessMap: dust, metalness: 0, clearcoat: 0.85, clearcoatRoughness: 0.04, envMapIntensity: 1.35, ior: 1.52 }), l.lit),
-    foil: new T.MeshPhysicalMaterial({ color: l.foil, metalness: l.metal, roughness: 0.42, bumpMap: dust, bumpScale: 1.2, clearcoat: 0.3, clearcoatRoughness: 0.3 }),
-  }]));
   const lathe = (pts, seg = 56) => new T.LatheGeometry(pts.map((p) => new T.Vector2(...p)), seg);
-  // fond creux et bord arrondi, puis une épaule bien lisse
-  const blown = (pts) => lathe([[0, 0.16], [0.12, 0.13], [0.22, 0.05], [0.29, 0.004], [0.325, 0.002], [0.358, 0.02], [R, 0.06], ...new T.SplineCurve(pts.map((p) => new T.Vector2(...p))).getPoints(38).map((p) => [Math.min(R, p.x), p.y]), [0, pts.at(-1)[1]]]);
-  const bordeaux = blown([[R, 0.4], [R, 1.2], [R, 1.82], [0.36, 1.96], [0.305, 2.08], [0.215, 2.2], [0.16, 2.32], [0.147, 2.46], [0.145, 2.7], [0.145, 2.94]]);
-  const flute = blown([[R, 0.4], [R, 0.9], [R, 1.33], [0.362, 1.58], [0.31, 1.86], [0.24, 2.12], [0.185, 2.35], [0.16, 2.55], [0.155, 2.94]]);
-  const foilG = lathe([[0.158, 2.34], [0.163, 2.345], [0.163, 2.37], [0.155, 2.385], [0.152, 2.86], [0.166, 2.875], [0.17, 2.9], [0.17, 2.95], [0.16, 2.965], [0.157, 3.02], [0.148, 3.045], [0.13, 3.052], [0, 3.05]], 40), foilB = lathe([[0.232, 2.16], [0.192, 2.36], [0.166, 2.56], [0.17, 2.7], [0.19, 2.78], [0.19, 2.98], [0.15, 3.05], [0, 3.06]], 28);
-  const labelG = new T.CylinderGeometry(R + 0.004, R + 0.004, 1.02, 36, 1, true, Math.PI - 1.2, 2.4);
-  const labelDown = labelG.clone(); // couchée, goulot vers nous : l'étiquette est retournée pour rester lisible
-  { const uv = labelDown.attributes.uv; for (let i = 0; i < uv.count; i++) uv.setXY(i, 1 - uv.getX(i), 1 - uv.getY(i)); }
+  const form = (name) => {
+    if (forms[name]) return forms[name];
+    const [r, y, h] = ETIQ[name], labelUp = new T.CylinderGeometry(r + 0.004, r + 0.004, h, 40, 1, true, Math.PI - 1.2, 2.4), labelDown = labelUp.clone(); // couchée, goulot vers nous : l'étiquette est retournée pour rester lisible
+    const uv = labelDown.attributes.uv; for (let i = 0; i < uv.count; i++) uv.setXY(i, 1 - uv.getX(i), 1 - uv.getY(i));
+    // verre et capsule ne font qu'une forme : deux fois moins de travail pour le téléphone
+    const parts = [lathe(SHAPES[name].glass), lathe(SHAPES[name].foil, 44)], whole = new T.BufferGeometry(), n0 = parts[0].attributes.position.count;
+    for (const k of ['position', 'normal', 'uv']) whole.setAttribute(k, new T.Float32BufferAttribute(parts.flatMap((p) => [...p.attributes[k].array]), parts[0].attributes[k].itemSize));
+    whole.setIndex([...parts[0].index.array, ...[...parts[1].index.array].map((i) => i + n0)]); parts.forEach((p) => p.dispose());
+    const top = new T.CircleGeometry(name === 'champenoise' ? 0.13 : 0.146, 32); top.rotateX(-Math.PI / 2); top.translate(0, SHAPES[name].foil.at(-1)[1] + 0.0015, 0);
+    return (forms[name] = { whole, top, labelUp, labelDown, y });
+  };
+  // Le dessus de la capsule : un disque estampé, celui qu'on voit quand la bouteille est couchée.
+  const tops = {};
+  const topMat = (kind, held) => {
+    const id = kind + (held ? '+' : ''); if (tops[id]) return tops[id];
+    const champ = kind === 'bulles-champenoise', [c, line] = held ? ['#7446f0', '#efe6ff'] : { 'rouge-bordeaux': ['#6b1129', '#d3a552'], 'rouge-bourgogne': ['#5d1322', '#d3a552'], 'blanc-flute': ['#2c5a35', '#d9bf74'], 'rose-bordeaux': ['#d9b3a8', '#f4e2d3'], 'autre-bourgogne': ['#2e2e33', '#a9a6a0'] }[kind] || ['#c2a04c', '#fbe9b2'];
+    const draw = (bump) => canvas(128, 128, (g) => {
+      g.fillStyle = bump ? '#808080' : c; g.fillRect(0, 0, 128, 128); if (!bump) { const f = g.createRadialGradient(50, 44, 4, 64, 64, 66); f.addColorStop(0, 'rgba(255,240,215,.34)'); f.addColorStop(0.6, 'rgba(255,240,215,0)'); f.addColorStop(1, 'rgba(0,0,0,.42)'); g.fillStyle = f; g.fillRect(0, 0, 128, 128); }
+      g.strokeStyle = g.fillStyle = bump ? '#fff' : line; g.lineWidth = 2.5; for (const r of champ ? [54, 30] : [50, 45]) { g.beginPath(); g.arc(64, 64, r, 0, 7); g.stroke(); }
+      if (champ) for (let a = 0; a < 4; a++) { g.save(); g.translate(64, 64); g.rotate(a * Math.PI / 2 + 0.78); g.fillRect(-1.5, 30, 3, 26); g.restore(); }
+      for (let a = 0; !champ && a < 40; a++) { g.save(); g.translate(64, 64); g.rotate(a * Math.PI / 20); g.fillRect(-0.8, 54, 1.6, 5); g.restore(); }
+      g.lineWidth = 2; engraving(g, 2, 64, champ ? 98 : 103, champ ? 0.42 : 0.62);
+    });
+    const map = draw(false), bump = draw(true); textures.push(map, bump);
+    return (tops[id] = new T.MeshStandardMaterial({ map, bumpMap: bump, bumpScale: 1.5, emissive: held ? 0x3a1ca0 : 0, metalness: held ? 0.2 : 0.55, roughness: 0.36, envMapIntensity: 1.4 }));
+  };
   const box = new T.BoxGeometry(1, 1, 1);
   const labels = new Map(), REST = up ? 0.75 : 0.4;
   // en rayon, une petite étiquette suffit ; la grande n'est dessinée que pour la bouteille en main
@@ -160,14 +179,14 @@ export function bottleKit(colors, up = false) {
     return labels.get(id);
   };
   const mesh = (g, m, parent, x = 0, y = 0, z = 0, sx = 1, sy = 1, sz = 1, shadow = true) => { const o = new T.Mesh(g, m); o.position.set(x, y, z); o.scale.set(sx, sy, sz); o.castShadow = o.receiveShadow = shadow; parent.add(o); return o; };
-  function makeBottle(w) {
-    const g = new T.Group(), m = bottleMats[w.color] || bottleMats.autre, champ = w.color === 'bulles';
-    mesh(champ ? flute : bordeaux, m.glass, g); mesh(champ ? foilB : foilG, m.foil, g);
+  function makeBottle(w, held = false) {
+    const g = new T.Group(), kind = bottleKind(w), m = skin(kind, held), f = form(kind.split('-')[1]);
+    mesh(f.whole, m, g); mesh(f.top, topMat(kind, held), g, 0, 0, 0, 1, 1, 1, false);
     const k = Math.min({ 37.5: 0.8, 50: 0.88, 150: 1.26, 300: 1.4, 600: 1.4 }[w.size] || 1, up ? 1.4 : 1.1); g.scale.setScalar(k); // couchées côte à côte, les grandes n'ont pas plus de place
-    g.userData = { wine: w, k, label: mesh(up ? labelG : labelDown, labelMat(w), g, 0, champ ? 0.86 : 0.98, 0) };
+    g.userData = { wine: w, k, form: f, label: mesh(up ? f.labelUp : f.labelDown, labelMat(w), g, 0, f.y, 0) };
     return g;
   }
-  return { makeBottle, labelMat, labelG, labelDown, mesh, box, textures };
+  return { makeBottle, labelMat, mesh, box, textures };
 }
 
 export const ease = (t) => (t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2);

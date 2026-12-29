@@ -46,3 +46,9 @@
 - Formats : `wine.size` en cl, une fiche par format (75 par défaut).
 - `cellar.find(id)` (cave3d.js) ouvre la bonne clayette et allume la bouteille cherchée.
 - Intro : `www/js/intro.js` joue `img/intro.mp4` (rendu Blender, 4,6 s) puis une vague de vin. Un toucher la passe, un souci mène droit à l'appli, réglage pour la couper.
+- Bouteilles : quatre formes (`L.bottleKind` : bordeaux, bourgogne, flûte, champenoise) habillées d'un rendu photo (`www/img/bottles/`, `v-*` = vignettes de la liste),
+  lu dans l'espace de l'œil par `skin()` de `stage3d.js`. Pour les refaire : `tools/bouteilles/` (Blender `bpy`) : `shapes.py`, `bott.py <dossier> 300 60`, `skin.py <dossier> www/img/bottles`.
+  Une bouteille réservée a une capsule violette partout dans la cave (`layout()` donne `held`).
+- Calendrier : `www/js/calendar.js` (utilisé partout où l'on choisit une date), fêtes et mois dans `logic.js` (testés).
+- À l'aveugle : questions et points dans `www/js/blind.js` (testé), scène `blind3d.js`, parties gardées dans `state.blinds`.
+- Tour de la carte : `tour()` de `map3d.js` lève jusqu'à trois bouteilles par vignoble, résumé affiché par `brief()`.
