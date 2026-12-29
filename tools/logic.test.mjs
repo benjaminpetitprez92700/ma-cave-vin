@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import * as L from '../www/js/logic.js';
+import * as G from '../www/js/geo.js';
 import * as D from '../www/js/dash.js';
 
 const wine = (o = {}) => L.cleanWine({ name: 'Test', color: 'rouge', vintage: 2018, ...o });
@@ -139,4 +140,20 @@ test('mouvements, évolution et gains', () => {
   assert.deepEqual(L.cleanState(JSON.parse(JSON.stringify(s))), s);
   const due = D.deadlines(L.cleanState({ wines: [{ to: y + 1, places: [{ qty: 3 }] }, { to: y - 2, places: [{ qty: 1 }] }, { places: [{ qty: 5 }], color: 'autre' }] }));
   assert.deepEqual([due.rows[0].qty, due.rows[2].qty, due.none], [1, 3, 5]);
+});
+test('carte : chaque vin retrouve son vignoble', () => {
+  const at = (o) => G.locate(wine({ name: 'X', region: '', ...o }));
+  assert.equal(at({ region: 'Bourgogne' }).region, at({ name: 'Chablis' }).region);
+  assert.notEqual(at({ region: 'Bordeaux' }).region, at({ region: 'Alsace' }).region);
+  assert.ok(at({ region: 'Toscane, Italie' }).country);
+  assert.equal(at({ name: 'Cuvée du voisin' }), null);
+  const m = G.wineMap([wine({ id: 'a', region: 'Bordeaux', places: [{ qty: 2 }] }), wine({ id: 'b', region: 'Italie', places: [{ qty: 1 }] }), wine({ id: 'c', name: 'Mystère', region: '', places: [{ qty: 3 }] }), wine({ id: 'd', region: 'Alsace', places: [] })]);
+  assert.deepEqual([m.regions.filter((r) => r.qty).map((r) => r.qty), m.abroad.length, m.unknown.length], [[2], 1, 1]);
+});
+test('surprise : une bouteille prête, jamais deux fois la même', () => {
+  const y = new Date().getFullYear(), w = (id, o) => wine({ id, name: id, color: 'rouge', places: [{ qty: 1 }], from: y - 2, to: y + 3, ...o });
+  const all = [w('a'), w('b', { color: 'blanc' }), w('tot', { from: y + 5, to: y + 9 }), w('vide', { places: [] })];
+  for (let i = 0; i < 20; i++) { const s = L.surprise(all, { not: 'a' }); assert.equal(s.wine.id, 'b'); assert.equal(s.ring[s.index], s.wine); assert.equal(s.early, false); }
+  assert.equal(L.surprise(all, { color: 'rose' }), null);
+  assert.equal(L.surprise([all[2]]).early, true); assert.equal(L.surprise([]), null);
 });

@@ -252,7 +252,7 @@ body { background: linear-gradient(rgb(59 15 31 / .72), var(--cave) 190px), url(
 #intro video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 #intro canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
 #intro.open { background: none; } #intro.open video, #intro.open .intro-title { display: none; }
-.intro-title { position: absolute; inset: auto 0 0; padding: 120px 20px calc(env(safe-area-inset-bottom) + 9vh); text-align: center; background: linear-gradient(transparent, rgb(10 3 2 / .8) 65%); opacity: 0; }
+.intro-title { position: absolute; inset: auto 0 0; padding: 110px 20px calc(env(safe-area-inset-bottom) + 6vh); text-align: center; background: linear-gradient(transparent, rgb(10 3 2 / .86) 60%); opacity: 0; }
 .intro-title strong { display: block; font: 400 clamp(38px, 12vw, 64px)/1.1 var(--serif); color: transparent; background: linear-gradient(100deg, #f7e6cf 40%, #fff 48%, #ffcf8f 52%, #f7e6cf 60%) 100% 0 / 300% 100%; -webkit-background-clip: text; background-clip: text; }
 .intro-title p { margin-top: 8px; font-size: 18px; color: #e9cdb3; }
 #intro.on .intro-title { opacity: 1; transition: opacity .9s 1s; } #intro.on strong { animation: shine 2.6s 1.3s cubic-bezier(.4, 0, .3, 1) both; }
@@ -299,3 +299,17 @@ main .grid { display: grid; gap: 12px; margin-top: 12px; grid-template-columns: 
 label:has(> [data-none]) { display: none; } .panel .models { margin-bottom: 8px; }
 @media (min-width: 640px) { .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } .grid .wide { grid-column: 1 / -1; } .dash .tiles.big { grid-template-columns: 1fr 1fr; } .tiles.kpi { grid-template-columns: repeat(4, 1fr) !important; } }
 .plot svg.touched { outline: none; }
+/* écran large ou téléphone déplié : le film entier au centre, fondu dans son propre décor flou */
+@media (min-aspect-ratio: 7/10) {
+  #intro:not(.open)::before { content: ''; position: absolute; inset: -40px; background: url(../img/intro.jpg) 50% 40% / cover; filter: blur(26px) brightness(.6); }
+  #intro video { inset: 0 auto auto 50%; width: auto; height: 112%; aspect-ratio: 9 / 16; transform: translateX(-50%); -webkit-mask: linear-gradient(90deg, transparent, #000 20% 80%, transparent); mask: linear-gradient(90deg, transparent, #000 20% 80%, transparent); }
+  .intro-title { padding-top: 90px; padding-bottom: 3vh; } .intro-title strong { font-size: clamp(36px, 7vh, 60px); }
+}
+
+/* carte de France et tirage au sort */
+.open3d.map { background: linear-gradient(90deg, #1d0a0b 38%, rgb(29 10 11 / .25) 85%), url(../img/map.jpg) right -40px center / auto 135% no-repeat #1d0a0b; } .open3d.lucky { min-height: 104px; background: radial-gradient(circle at 88% 50%, #c98a3a 0, #8c1d3d 28%, #3b0f1f 70%); }
+.pins { position: absolute; inset: 0; overflow: hidden; pointer-events: none; } .pins[hidden] { display: none; }
+.c3d .pin { position: absolute; left: 0; top: 0; pointer-events: auto; min-width: 30px; height: 30px; padding: 0 8px; border-radius: 15px; background: linear-gradient(#ffe9b8, #d9a950); color: #3b0f1f; font-weight: 700; font-size: 15px; font-variant-numeric: tabular-nums; box-shadow: 0 2px 8px rgb(10 2 2 / .6); }
+.pin::after { content: ''; position: absolute; inset: -7px; } .maptag { position: absolute; left: 0; top: 0; padding: 3px 9px; border-radius: 9px; background: rgb(24 8 9 / .82); color: #fdeed8; font-size: 13px; font-weight: 600; white-space: nowrap; }
+.pill.go { background: #a3213f !important; } .pill.small { padding-block: 8px; } .c3d .pill[aria-pressed=true] { background: #fdeed8; color: #2a0f14; } .c3d-card .why { margin-top: 5px; font-size: 15px; }
+.c3d .pill[aria-pressed=true] b { color: #2a0f14; }

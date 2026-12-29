@@ -1,8 +1,9 @@
 // La cave virtuelle : on ouvre l'armoire, on tire une clayette, on prend une bouteille.
 // Tout est fabriqué par le code (aucun modèle à télécharger) ; l'image n'est redessinée que quand quelque chose bouge.
 import * as T from '../vendor/three.module.min.js';
+import { R, canvas, tableTop, environment, bottleKit } from './stage3d.js';
 
-const R = 0.375, GAP = 0.83, LAYER = 0.63; // 1 unité = 10 cm
+const GAP = 0.83, LAYER = 0.63; // 1 unité = 10 cm
 // Taille de l'armoire d'après la place par clayette : une grande cave empile trois couches sur deux profondeurs.
 function plan(cap) {
   const cols = cap <= 12 ? 6 : cap <= 30 ? 7 : 9, deep = cap > 30 ? 2 : 1, slots = [];
@@ -11,10 +12,6 @@ function plan(cap) {
   return { slots, W: cols * GAP + 0.42, D: deep === 2 ? 7.4 : 5, ROW: 1.15 + LAYER * (layers - 1), top: layers * LAYER };
 }
 const ease = (t) => (t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2);
-const LOOK = {
-  rouge: { glass: 0x0d1a0c, foil: 0x6d1026, metal: 0.55 }, blanc: { glass: 0x7d7a22, foil: 0xc9b26a, metal: 0.7 }, rose: { glass: 0xe08d80, foil: 0xe9c6bd, metal: 0.6 },
-  bulles: { glass: 0x10260f, foil: 0xc9a24a, metal: 0.9 }, moelleux: { glass: 0xb8741a, foil: 0x3a2412, metal: 0.5 }, autre: { glass: 0x1c1d20, foil: 0x33343a, metal: 0.6 },
-};
 
 // Casier du garage : une grille en bois, une bouteille par case.
 const CELL = 0.96;
@@ -24,68 +21,11 @@ function planRack(cap) {
   return { rack: true, slots, cols, rows, W: cols * CELL + 0.12, D: 2.7, top: 0 };
 }
 
-function canvas(w, h, draw) {
-  const c = document.createElement('canvas');
-  c.width = w; c.height = h; draw(c.getContext('2d'), w, h);
-  const t = new T.CanvasTexture(c);
-  t.colorSpace = T.SRGBColorSpace; t.anisotropy = 4;
-  return t;
-}
-function woodTexture() {
-  return canvas(512, 128, (g, w, h) => {
-    g.fillStyle = '#b98654'; g.fillRect(0, 0, w, h);
-    let s = 7; const rnd = () => (s = (s * 16807) % 2147483647) / 2147483647;
-    for (let i = 0; i < 260; i++) {
-      const y = rnd() * h, a = 0.03 + rnd() * 0.1;
-      g.strokeStyle = rnd() < 0.6 ? `rgba(82,45,18,${a})` : `rgba(255,220,170,${a})`; g.lineWidth = 0.6 + rnd() * 2;
-      g.beginPath(); g.moveTo(0, y);
-      for (let x = 0; x <= w; x += 32) g.lineTo(x, y + Math.sin(x / 70 + i) * 2.2 * rnd());
-      g.stroke();
-    }
-  });
-}
-function wrap(g, text, max, lines) {
-  const out = ['']; 
-  for (const word of text.split(' ')) {
-    const t = (out.at(-1) + ' ' + word).trim();
-    if (g.measureText(t).width <= max || !out.at(-1)) out[out.length - 1] = t; else out.push(word);
-  }
-  if (out.length > lines) { out.length = lines; out[lines - 1] += '…'; }
-  return out;
-}
-const labelTexture = (w, tint, k = 1) => canvas(512 * k, 400 * k, (g) => {
-  const W0 = 512, H0 = 400; g.scale(k, k);
-  const p = g.createLinearGradient(0, 0, W0, H0);
-  p.addColorStop(0, '#f6eedd'); p.addColorStop(1, '#eadfc8'); g.fillStyle = p; g.fillRect(0, 0, W0, H0);
-  g.strokeStyle = tint; g.lineWidth = 5; g.strokeRect(20, 20, W0 - 40, H0 - 40); g.lineWidth = 1.5; g.strokeRect(30, 30, W0 - 60, H0 - 60);
-  g.textAlign = 'center'; g.fillStyle = '#2a1a14';
-  g.font = "24px 'Young Serif', Georgia, serif";
-  g.fillText(wrap(g, (w.producer || w.region || '').toUpperCase(), 350, 1)[0], W0 / 2, 84);
-  const size = w.name.length > 26 ? 40 : 50;
-  g.font = `${size}px 'Young Serif', Georgia, serif`; g.fillStyle = tint;
-  const lines = wrap(g, w.name, 340, 3), y0 = 200 - ((lines.length - 1) * size * 1.1) / 2;
-  lines.forEach((l, i) => g.fillText(l, W0 / 2, y0 + i * size * 1.1));
-  g.fillStyle = '#2a1a14'; g.font = "44px 'Young Serif', Georgia, serif";
-  if (w.vintage) g.fillText(String(w.vintage), W0 / 2, 330);
-  g.font = '20px system-ui, sans-serif';
-  if (w.producer && w.region) g.fillText(w.region, W0 / 2, 358);
-});
 const plateTexture = (text, sub) => canvas(512, 80, (g, w, h) => {
   g.fillStyle = '#15100f'; g.fillRect(0, 0, w, h);
   g.fillStyle = '#f3dfc4'; g.textBaseline = 'middle'; g.font = '600 46px system-ui, sans-serif'; g.fillText(text, 22, h / 2 + 2, 340);
   g.textAlign = 'right'; g.fillStyle = '#d9a866'; g.fillText(sub, w - 22, h / 2 + 2);
 });
-
-// Pièce sombre avec quelques panneaux lumineux : ce sont eux qu'on voit briller sur le verre.
-function environment(renderer) {
-  const s = new T.Scene(), box = new T.BoxGeometry(1, 1, 1);
-  const add = (c, k, x, y, z, a, b, d) => { const m = new T.Mesh(box, new T.MeshBasicMaterial({ color: new T.Color(c).multiplyScalar(k), side: T.DoubleSide })); m.position.set(x, y, z); m.scale.set(a, b, d); s.add(m); };
-  add(0x2a1b14, 1, 0, 0, 0, 20, 14, 20);
-  add(0xffe2bd, 14, -8, 2, 4, 0.2, 9, 1.6); add(0xffd2a0, 9, 8, 3, 2, 0.2, 7, 3); add(0xfff3e2, 10, 0, 6.8, 3, 7, 0.2, 2.4); add(0xffc48a, 5, 3, 1, 9.8, 1.2, 8, 0.2); add(0x8aa0c0, 1.6, -4, 2, 9.8, 3, 6, 0.2);
-  const g = new T.PMREMGenerator(renderer), rt = g.fromScene(s, 0.02);
-  g.dispose(); box.dispose();
-  return rt.texture;
-}
 
 export function createCellar({ root, cellars, colors, reduced, onState }) {
   const renderer = new T.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'high-performance' });
@@ -97,43 +37,17 @@ export function createCellar({ root, cellars, colors, reduced, onState }) {
   scene.environment = environment(renderer); scene.environmentIntensity = 0.55;
 
   /* ----- matières et formes partagées ----- */
-  const wood = woodTexture();
+  const plank = tableTop(0.9, 0.12, new T.Color(3.6, 3.5, 3.1)), wood = plank.textures;
   const M = {
     steel: new T.MeshStandardMaterial({ color: 0x2b2a2c, metalness: 0.7, roughness: 0.42 }),
     inside: new T.MeshStandardMaterial({ color: 0x1d1a19, metalness: 0.2, roughness: 0.75, side: T.DoubleSide }),
-    wood: new T.MeshStandardMaterial({ map: wood, roughness: 0.55, metalness: 0 }),
+    wood: plank.material,
     chrome: new T.MeshStandardMaterial({ color: 0xd8d4cf, metalness: 1, roughness: 0.22 }),
     pane: new T.MeshPhysicalMaterial({ color: 0x8c96a0, transparent: true, opacity: 0.13, roughness: 0.03, metalness: 0, clearcoat: 1, envMapIntensity: 2.2, depthWrite: false }),
     led: new T.MeshBasicMaterial({ color: new T.Color(0xffd9a3).multiplyScalar(0.25) }),
   };
-  // Verre teinté : clair au centre, sombre sur les bords, comme une bouteille pleine éclairée par derrière.
-  const tint = (m) => { m.onBeforeCompile = (s) => { s.fragmentShader = s.fragmentShader.replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\n float edge = pow(clamp(dot(normal, normalize(vViewPosition)), 0.0, 1.0), 1.3); diffuseColor.rgb *= mix(0.12, 1.15, edge);'); }; return m; };
-  const bottleMats = Object.fromEntries(Object.entries(LOOK).map(([k, l]) => [k, {
-    glass: tint(new T.MeshPhysicalMaterial({ color: l.glass, roughness: 0.07, metalness: 0, clearcoat: 1, clearcoatRoughness: 0.03, envMapIntensity: 1.5, ior: 1.5 })),
-    foil: new T.MeshStandardMaterial({ color: l.foil, metalness: l.metal, roughness: 0.34 }),
-  }]));
-  const lathe = (pts, seg = 40) => new T.LatheGeometry(pts.map((p) => new T.Vector2(...p)), seg);
-  const bordeaux = lathe([[0, 0.06], [0.2, 0.03], [0.34, 0], [R, 0.05], [R, 1.86], [0.362, 1.96], [0.31, 2.08], [0.215, 2.2], [0.16, 2.32], [0.147, 2.46], [0.145, 2.94], [0, 2.94]]);
-  const flute = lathe([[0, 0.06], [0.2, 0.03], [0.34, 0], [R, 0.06], [R, 1.35], [0.362, 1.58], [0.31, 1.86], [0.24, 2.12], [0.185, 2.35], [0.16, 2.55], [0.155, 2.94], [0, 2.94]]);
-  const foilG = lathe([[0.152, 2.36], [0.151, 2.96], [0.158, 2.97], [0.158, 3.03], [0.145, 3.05], [0, 3.05]], 28), foilB = lathe([[0.232, 2.16], [0.192, 2.36], [0.166, 2.56], [0.17, 2.7], [0.19, 2.78], [0.19, 2.98], [0.15, 3.05], [0, 3.06]], 28);
-  const labelG = new T.CylinderGeometry(R + 0.004, R + 0.004, 1.02, 36, 1, true, Math.PI - 1.2, 2.4);
-  const labelDown = labelG.clone(); // couchée, goulot vers nous : l'étiquette est retournée pour rester lisible
-  { const uv = labelDown.attributes.uv; for (let i = 0; i < uv.count; i++) uv.setXY(i, 1 - uv.getX(i), 1 - uv.getY(i)); }
-  const box = new T.BoxGeometry(1, 1, 1);
-  const labels = new Map(), textures = [wood];
-  // en rayon, une petite étiquette suffit ; la grande n'est dessinée que pour la bouteille en main
-  const labelMat = (w, k = 0.4) => {
-    const id = w.id + k;
-    if (!labels.has(id)) { const t = labelTexture(w, colors[w.color] === '#d9b843' ? '#7a5a10' : w.color === 'rouge' ? '#6d1026' : '#4a3a20', k); textures.push(t); labels.set(id, new T.MeshStandardMaterial({ map: t, roughness: 0.72 })); }
-    return labels.get(id);
-  };
-  const mesh = (g, m, parent, x = 0, y = 0, z = 0, sx = 1, sy = 1, sz = 1, shadow = true) => { const o = new T.Mesh(g, m); o.position.set(x, y, z); o.scale.set(sx, sy, sz); o.castShadow = o.receiveShadow = shadow; parent.add(o); return o; };
-  function makeBottle(w) {
-    const g = new T.Group(), m = bottleMats[w.color] || bottleMats.autre, champ = w.color === 'bulles';
-    mesh(champ ? flute : bordeaux, m.glass, g); mesh(champ ? foilB : foilG, m.foil, g);
-    g.userData = { wine: w, label: mesh(labelDown, labelMat(w), g, 0, champ ? 0.86 : 0.98, 0) };
-    return g;
-  }
+  const { makeBottle, labelMat, labelG, labelDown, mesh, box, textures } = bottleKit(colors);
+  textures.push(...wood);
 
   // chaque vin est visible au moins une fois, puis on complète avec les quantités
   const spread = (items, max) => {

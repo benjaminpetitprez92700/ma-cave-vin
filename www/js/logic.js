@@ -282,3 +282,17 @@ export function stats(state, year = new Date().getFullYear()) {
   }
   return s;
 }
+
+// « Surprends-moi » : tire une bouteille prête à boire. Celles qui pressent ont plus de chances ; not : la dernière tirée.
+export function surprise(wines, { color = '', not = '', rnd = Math.random } = {}) {
+  const CHANCE = { vite: 4, depasse: 3, pret: 2, inconnu: 1 };
+  const stock = wines.filter((w) => qty(w) && (!color || w.color === color)), ready = stock.filter((w) => ['vite', 'depasse', 'pret'].includes(status(w)));
+  const early = !ready.length; let all = early ? stock : ready;
+  if (all.length > 1) all = all.filter((w) => w.id !== not);
+  if (!all.length) return null;
+  const chance = (w) => CHANCE[status(w)] || 1; let x = rnd() * all.reduce((n, w) => n + chance(w), 0), wine = all.at(-1);
+  for (const w of all) { x -= chance(w); if (x < 0) { wine = w; break; } }
+  const mix = (list) => list.map((w) => [rnd(), w]).sort((a, b) => a[0] - b[0]).map((p) => p[1]);
+  const ring = mix([wine, ...mix((early ? stock : ready).filter((w) => w !== wine)).slice(0, 11)]);
+  return { wine, ring, index: ring.indexOf(wine), early };
+}

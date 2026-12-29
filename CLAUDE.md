@@ -19,7 +19,7 @@
 - `www/js/logic.js` : règles, sans interface, testées par `tools/logic.test.mjs` (`npm run verify`, lancé par le build Android).
 - `www/js/store.js` : cave dans `localStorage` + Capacitor Preferences (`macave.save.v1`), photos dans IndexedDB, export/import.
 - `www/js/app.js` : pages et fenêtres. Tout texte saisi ou importé passe par `esc()`.
-- Icônes et écrans de démarrage : modifier `www/icon.svg`, puis `node tools/icons.mjs`.
+- Icônes et écrans de démarrage : `tools/icon.jpg` (bouteille et verre, rendu Blender, sans texte ni arche : choix de Benjamin), puis `node tools/icons.mjs`.
 - `pages.yml` ne publie que la branche `main`.
 - `www/js/ai.js` : reconnaissance d'une bouteille par Claude (photo → fiche). Benjamin veut le modèle le moins cher : `claude-haiku-5-5`
   par défaut (sans `fallbacks`, non disponible), `claude-sonnet-5-6` en option « Plus précis » (avec `fallbacks: 'default'`). Sorties structurées. SDK vendorisé : `www/vendor/anthropic-sdk.js`. La clé de l'utilisateur reste dans
@@ -36,3 +36,7 @@
 - Dashboard : calculs dans `www/js/dash.js` (testés), graphiques SVG dans `www/js/charts.js`, assemblage par `drawDash()`. Chaque mouvement garde `paid` et `value` ;
   chaque vin garde ses relevés de valeur (`quotes`), ce qui permet la courbe et les gains.
 - Le solde du compte Claude n'est pas lisible avec une clé API : l'utilisateur le recopie, l'appli en retire ses dépenses (`getCredit()`).
+- 3D : `www/js/stage3d.js` est la boîte à outils commune (bouteilles, étiquettes, reflets, bois, scène) de `cave3d.js`, `map3d.js` (carte de mes vins)
+  et `surprise3d.js` (« Surprends-moi »). Appeler `prepare()` avant pour charger les images. Reflets et bois : Poly Haven (CC0).
+- Carte : `geo.js` retrouve le vignoble d'un vin, `france.js` est généré (contours IGN Admin Express, Licence ouverte ; fleuves Natural Earth ; relief
+  tuiles Terrarium/AWS). Les vignobles suivent les départements : c'est approximatif.

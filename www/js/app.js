@@ -3,6 +3,7 @@ import { introOn, setIntro, introText } from './intro.js';
 import * as S from './store.js';
 import * as AI from './ai.js';
 import * as D from './dash.js';
+import { wineMap, DISCOVER } from './geo.js';
 import { chart, countUp } from './charts.js';
 
 const $ = (s, r = document) => r.querySelector(s);
@@ -184,7 +185,8 @@ const PAGES = {
       </div><div id="results"></div>`;
   },
   casiers() {
-    const hero = `<button class="open3d" data-open3d><span><strong>Ouvrir ma cave</strong>Choisis une clayette, prends une bouteille et regarde-la en 3D.</span>${svg('M9 5l7 7-7 7')}</button>`;
+    const hero = `<button class="open3d" data-open3d><span><strong>Ouvrir ma cave</strong>Choisis une clayette, prends une bouteille et regarde-la en 3D.</span>${svg('M9 5l7 7-7 7')}</button>
+      <button class="open3d map" data-openmap><span><strong>Carte de mes vins</strong>Tes bouteilles sur la France en relief, là où elles sont nées.</span>${svg('M9 5l7 7-7 7')}</button>`;
     const circles = (s) => s.items.map(({ wine: w, qty }) => {
       const shown = Math.min(qty, 24);
       return `<button data-wine="${w.id}" aria-label="${esc(L.fullName(w))}, ${bottles(qty)}">${`<i data-color="${w.color}"></i>`.repeat(shown)}${qty > shown ? `<em>+${qty - shown}</em>` : ''}</button>`;
@@ -200,7 +202,7 @@ const PAGES = {
     if (!inStock.length) return `<div class="empty"><h2>Rien à déboucher pour l'instant</h2><p>Dès que ta cave se remplit, les vins à ouvrir en priorité s'affichent ici.</p></div>`;
     const end = (w) => L.drinkWindow(w)?.to || 9999, start = (w) => L.drinkWindow(w)?.from || 9999;
     const hint = { depasse: 'Goûte-les sans attendre.', vite: "À ouvrir cette année ou l'année prochaine.", pret: 'Rien ne presse, mais ils sont à point.', garder: 'Encore un peu de patience.', inconnu: 'Ajoute un millésime ou une période pour les suivre.' };
-    return `<form class="meal" id="meal"><label for="mealText">Qu'est-ce que tu manges ?</label>
+    return `<button class="open3d lucky" data-surprise><span><strong>Surprends-moi</strong>Une bouteille prête à boire, tirée au sort.</span>${svg('M9 5l7 7-7 7')}</button><form class="meal" id="meal"><label for="mealText">Qu'est-ce que tu manges ?</label>
       <div><input id="mealText" name="meal" required maxlength="300" autocomplete="off" enterkeyhint="search" placeholder="Ex. raclette, sushis, poulet rôti…"><button class="btn main">Choisir</button></div>${S.state.meals.length ? `<div class="chips">${S.state.meals.slice(-4).reverse().map((m) => `<button type="button" data-meal="${esc(m.meal)}">${esc(m.meal)}</button>`).join('')}</div>` : ''}</form>` + Object.keys(L.STATUS).map((s) => {
       const ws = inStock.filter((w) => L.status(w) === s).sort((a, b) => (s === 'garder' ? start(a) - start(b) : end(a) - end(b)));
       return ws.length ? `<section class="group"><h2><span class="dot ${s}"></span>${L.STATUS[s]}<small>${bottles(ws.reduce((n, w) => n + L.qty(w), 0))}</small></h2><p class="hint">${hint[s]}</p>
@@ -241,7 +243,7 @@ const PAGES = {
         <p class="pace">${pace ? `Tu bois environ <b>${pace.perMonth.toLocaleString('fr-FR', { maximumFractionDigits: 1 })} ${pace.perMonth >= 2 ? 'bouteilles' : 'bouteille'}</b> par mois. À ce rythme, ta cave tient <b>${pace.months < 24 ? `${Math.max(1, Math.round(pace.months))} mois` : `${Math.round(pace.months / 12)} ans`}</b>.` : 'Ton rythme s’affichera après un mois d’utilisation.'}</p></section>
       ${s.best.length ? `<section class="panel"><h2>Tes plus belles bouteilles</h2><ul class="best">${s.best.map((w) => row(w, `<em>${priceText(w)}</em>`)).join('')}</ul><p class="hint">Classées par prix d'achat, ou par estimation (≈) s'il manque.</p></section>` : ''}
       ${s.loved.length ? `<section class="panel"><h2>Tes vins préférés</h2><ul class="best">${s.loved.map((x) => row(x.wine, stars(Math.round(x.rating)))).join('')}</ul></section>` : ''}
-      ${s.bottles ? `<section class="panel"><h2>Par couleur</h2>${bars(cols, s.bottles)}</section><section class="panel${s.loved.length ? "" : " wide"}"><h2>Par région</h2>${bars(regs, s.bottles)}</section>` : ''}
+      ${s.bottles ? `<section class="panel"><h2>Par couleur</h2>${bars(cols, s.bottles)}</section><section class="panel${s.loved.length ? "" : " wide"}"><h2>Par région</h2>${bars(regs, s.bottles)}<button class="btn wide" data-openmap>Voir la carte</button></section>` : ''}
       <section class="panel wide"><h2>Journal</h2>${hist.length ? `<ul class="log">${hist.slice(0, ui.histMax).map((h) => logRow(h)).join('')}</ul>` : '<p class="hint">Aucun mouvement pour le moment.</p>'}
       ${hist.length > ui.histMax ? '<button class="btn" data-more>Voir la suite</button>' : ''}</section></div>`;
   },
@@ -611,29 +613,36 @@ function openMeal(meal) {
 }
 
 /* ---------- cave virtuelle en 3D ---------- */
-async function open3d() {
-  const cellars = L.layout(S.state);
+// Plein écran 3D : en-tête, panneau du bas, et un retour qui recule d'un pas avant de fermer.
+function theatre(label) {
   const d = document.createElement('dialog');
-  d.className = 'c3d'; d.setAttribute('aria-label', 'Cave virtuelle');
+  d.className = 'c3d'; d.setAttribute('aria-label', label);
   d.innerHTML = `<div class="c3d-view"></div><header><button class="icon-btn" data-b aria-label="Retour">${svg('M15 5l-7 7 7 7')}</button><h2></h2><button class="icon-btn" data-x aria-label="Fermer">${CLOSE}</button></header><div class="c3d-panel" aria-live="polite"></div>`;
   document.body.append(d); d.showModal();
-  let cellar = null;
-  const panel = $('.c3d-panel', d), title = $('h2', d);
-  d.tryClose = () => { if (cellar && cellar.state !== 'home') cellar.back(); else d.close(); };
+  d.tryClose = () => { if (d.scene?.back && d.scene.state !== 'home') d.scene.back(); else d.close(); };
   d.addEventListener('cancel', (e) => { e.preventDefault(); d.tryClose(); });
   // Sans ça, le deuxième Échap de suite ferme tout au lieu de reculer d'un pas.
   const esc1 = (e) => { if (e.key === 'Escape' && !d.nextElementSibling?.matches('dialog')) { e.preventDefault(); d.tryClose(); } };
   document.addEventListener('keydown', esc1, true);
-  d.addEventListener('close', () => { document.removeEventListener('keydown', esc1, true); cellar?.dispose(); d.remove(); });
+  d.addEventListener('close', () => { document.removeEventListener('keydown', esc1, true); d.scene?.dispose(); d.remove(); });
   $('[data-b]', d).onclick = () => d.tryClose(); $('[data-x]', d).onclick = () => d.close();
+  return { d, root: $('.c3d-view', d), panel: $('.c3d-panel', d), title: $('h2', d) };
+}
+const look3d = () => ({ colors: Object.fromEntries(Object.entries(L.COLORS).map(([k, c]) => [k, c.hex])), reduced: matchMedia('(prefers-reduced-motion: reduce)').matches });
+const ready3d = () => Promise.all([document.fonts.load("20px 'Young Serif'").catch(() => {}), import('./stage3d.js').then((m) => m.prepare())]);
+const wineCard = (w, extra = '') => `<div class="c3d-card">${w.photo ? bottle(w) : ''}<div><h3>${esc(L.fullName(w))}</h3><p>${esc([w.producer, w.region].filter(Boolean).join(' · '))}</p><p class="tags">${badge(w)}${priceText(w) ? `<span>${priceText(w)}</span>` : ''}</p>${extra}</div></div>`;
+const winePills = (items) => `<div class="c3d-row">${items.map((x) => `<button class="pill" data-w="${x.wine.id}" data-color="${x.wine.color}"><b><i></i>${esc(L.fullName(x.wine))}</b>${bottles(x.qty)}</button>`).join('')}</div>`;
+
+async function open3d() {
+  const cellars = L.layout(S.state), { d, root, panel, title } = theatre('Cave virtuelle');
+  let cellar = null;
   const onState = ({ state, cellar: c, shelfData: s, wine: w }) => {
     d.place = s && { rack: c.name, shelf: s.name };
     title.textContent = { home: 'Choisis ta cave', open: c?.name, shelf: c?.casier ? c.name : s?.label, bottle: c?.casier ? c.name : s?.label }[state];
     panel.innerHTML = state === 'home' ? `<div class="c3d-row">${cellars.map((x, i) => `<button class="pill" data-c="${i}"><b>${esc(x.name)}</b>${x.qty} / ${x.cap} bouteilles</button>`).join('')}</div>`
       : state === 'open' ? `<p>Touche une clayette</p><div class="c3d-row">${c.shelves.map((x, i) => `<button class="pill" data-s="${i}"><b>${esc(x.label)}</b>${x.qty ? (x.cap ? `${x.qty} / ${x.cap}` : bottles(x.qty)) : 'vide'}</button>`).join('')}</div>`
-      : state === 'shelf' ? `<p>${s.qty ? `${bottles(s.qty)}. Touche une bouteille pour la prendre.` : c.casier ? 'Ce casier est vide.' : 'Cette clayette est vide.'}</p><div class="c3d-row">${s.items.map((x) => `<button class="pill" data-w="${x.wine.id}" data-color="${x.wine.color}"><b><i></i>${esc(L.fullName(x.wine))}</b>${bottles(x.qty)}</button>`).join('')}</div>`
-      : `<div class="c3d-card">${w.photo ? bottle(w) : ''}<div><h3>${esc(L.fullName(w))}</h3><p>${esc([w.producer, w.region].filter(Boolean).join(' · '))}</p><p class="tags">${badge(w)}${priceText(w) ? `<span>${priceText(w)}</span>` : ''}</p></div></div>
-        <div class="actions"><button class="btn" data-b2>Reposer</button><button class="btn" data-wine="${w.id}">Voir la fiche</button><button class="btn main" data-drink="${w.id}">Sortir</button></div>`;
+      : state === 'shelf' ? `<p>${s.qty ? `${bottles(s.qty)}. Touche une bouteille pour la prendre.` : c.casier ? 'Ce casier est vide.' : 'Cette clayette est vide.'}</p>${winePills(s.items)}`
+      : `${wineCard(w)}<div class="actions"><button class="btn" data-b2>Reposer</button><button class="btn" data-wine="${w.id}">Voir la fiche</button><button class="btn main" data-drink="${w.id}">Sortir</button></div>`;
     fillPhotos(panel);
   };
   panel.onclick = (e) => {
@@ -641,11 +650,60 @@ async function open3d() {
     if (b.dataset.c) cellar.openCab(+b.dataset.c); else if (b.dataset.s) cellar.openShelf(+b.dataset.s); else if (b.dataset.w) cellar.take(b.dataset.w); else if ('b2' in b.dataset) cellar.back();
   };
   try {
-    const [{ createCellar }] = await Promise.all([import('./cave3d.js'), document.fonts.load("20px 'Young Serif'").catch(() => {})]);
+    const [{ createCellar }] = await Promise.all([import('./cave3d.js'), ready3d()]);
     if (!d.isConnected) return;
-    cellar = createCellar({ root: $('.c3d-view', d), cellars, colors: Object.fromEntries(Object.entries(L.COLORS).map(([k, c]) => [k, c.hex])), reduced: matchMedia('(prefers-reduced-motion: reduce)').matches, onState });
-    d.cellar = cellar;
+    d.scene = d.cellar = cellar = createCellar({ root, cellars, ...look3d(), onState });
   } catch (e) { console.warn(e); d.close(); toast("La vue 3D ne s'ouvre pas sur cet appareil. La liste des clayettes reste disponible."); }
+}
+
+/* ---------- carte de France ---------- */
+async function openMap() {
+  const m = wineMap(S.state.wines), have = m.regions.filter((r) => r.qty), miss = m.regions.length - have.length, all = have.reduce((n, r) => n + r.qty, 0);
+  const { d, root, panel, title } = theatre('Carte de mes vins'), away = [...m.abroad.map((x) => ({ name: x.country, ...x })), ...(m.unknown.length ? [{ name: 'À situer', wines: m.unknown, qty: m.unknown.reduce((n, x) => n + x.qty, 0) }] : [])];
+  let map = null, shown = null, last = null;
+  const draw = () => {
+    const { state, region: r, wine: w, touring } = last;
+    title.textContent = state === 'home' ? (shown ? shown.name : 'Mes vins en France') : r.name;
+    panel.innerHTML = state === 'home' && shown ? `${shown.wines === m.unknown ? '<p>Écris la région dans leur fiche pour les voir sur la carte.</p>' : `<p>${bottles(shown.qty)}</p>`}<div class="c3d-row">${shown.wines.map((x) => `<button class="pill" data-wine="${x.wine.id}" data-color="${x.wine.color}"><b><i></i>${esc(L.fullName(x.wine))}</b>${bottles(x.qty)}</button>`).join('')}</div><div class="actions"><button class="btn" data-shown="">Revenir à la carte</button></div>`
+      : state === 'home' ? `<p>${have.length ? `${have.length} ${have.length > 1 ? 'vignobles' : 'vignoble'} sur ${m.regions.length} dans ta cave${miss ? `, encore ${miss} à découvrir` : ', tu les as tous !'}` : 'Touche un vignoble pour le découvrir.'}</p>
+        <div class="c3d-row">${have.length > 1 ? `<button class="pill go" data-tour><b>▶ Faire le tour</b>${plural(have.length, 'étape', 'étapes')}</button>` : ''}${[...have].sort((a, b) => b.qty - a.qty).map((x) => `<button class="pill" data-r="${x.id}"><b>${esc(x.name)}</b>${bottles(x.qty)}</button>`).join('')}${away.map((x, i) => `<button class="pill" data-shown="${i}"><b>${esc(x.name)}</b>${bottles(x.qty)}</button>`).join('')}</div>`
+      : state === 'region' ? (r.qty ? `<p>${bottles(r.qty)}, ${Math.max(1, Math.round(100 * r.qty / all))} % de tes vins français${touring ? '' : '. Touche une bouteille pour la prendre.'}</p>${winePills(r.wines)}` : `<p>Pas encore de vin d'ici. À découvrir : ${DISCOVER[r.id]}.</p>`)
+      : `${wineCard(w)}<div class="actions"><button class="btn" data-b2>Reposer</button><button class="btn" data-wine="${w.id}">Voir la fiche</button><button class="btn main" data-drink="${w.id}">Sortir</button></div>`;
+    fillPhotos(panel);
+  };
+  panel.onclick = (e) => {
+    const b = e.target.closest('button'), s = b?.dataset; if (!b || !map) return;
+    if (s.r) map.open(s.r); else if (s.w) map.take(s.w); else if ('b2' in s) map.back(); else if ('tour' in s) map.tour(); else if ('shown' in s) { shown = away[s.shown] || null; draw(); }
+  };
+  try {
+    const [{ createMap }] = await Promise.all([import('./map3d.js'), ready3d()]);
+    if (!d.isConnected) return;
+    map = await createMap({ root, regions: m.regions, ...look3d(), onState: (x) => { last = x; if (x.state !== 'home') shown = null; draw(); } });
+    if (!d.isConnected) return map.dispose();
+    d.scene = map;
+  } catch (e) { console.warn(e); d.close(); toast("La carte ne s'ouvre pas sur cet appareil. Tu peux trier tes vins par région dans l'onglet Vins."); }
+}
+
+/* ---------- surprends-moi ---------- */
+async function openSurprise() {
+  if (!L.surprise(S.state.wines)) return toast('Ta cave est vide pour l’instant.');
+  const { d, root, panel, title } = theatre('Surprends-moi'), kinds = Object.keys(L.COLORS).filter((c) => S.state.wines.some((w) => L.qty(w) && w.color === c));
+  let scene = null, color = '', pick = null;
+  title.textContent = 'Surprends-moi';
+  const why = (w) => { const s = L.status(w), t = L.drinkWindow(w)?.to; return pick.early ? "Aucune bouteille n'est vraiment à point, celle-ci peut encore attendre." : s === 'vite' ? `C'est le moment : à boire avant fin ${t}.` : s === 'depasse' ? 'Sa date conseillée est passée, goûte-la sans attendre.' : 'Elle est à point en ce moment.'; };
+  const chips = () => (kinds.length > 1 ? `<div class="c3d-row">${[['', 'Toutes'], ...kinds.map((c) => [c, L.COLORS[c].label])].map(([c, t]) => `<button class="pill small" data-k="${c}" aria-pressed="${c === color}"><b>${t}</b></button>`).join('')}</div>` : '');
+  const onState = ({ state, wine: w }) => {
+    panel.innerHTML = state === 'win' ? `${wineCard(w, `<p class="why">${esc(why(w))}${w.food ? ` Avec : ${esc(w.food.split(',').slice(0, 2).join(',').trim())}.` : ''}</p><p class="why">${esc(w.places.map(L.placeName).join(' ; '))}</p>`)}
+      <div class="actions"><button class="btn" data-spin>Une autre</button><button class="btn" data-wine="${w.id}">Voir la fiche</button><button class="btn main" data-drink="${w.id}">Sortir</button></div>${chips()}` : '<p>Laquelle sera pour ce soir ?</p>';
+    fillPhotos(panel);
+  };
+  const spin = () => { pick = L.surprise(S.state.wines, { color, not: pick?.wine.id }); scene.draw(pick.ring, pick.index); };
+  panel.onclick = (e) => { const b = e.target.closest('button'), s = b?.dataset; if (!b || !scene || scene.busy) return; if ('spin' in s) spin(); else if ('k' in s) { color = s.k; spin(); } };
+  try {
+    const [{ createSurprise }] = await Promise.all([import('./surprise3d.js'), ready3d()]);
+    if (!d.isConnected) return;
+    d.scene = scene = createSurprise({ root, ...look3d(), onState }); spin();
+  } catch (e) { console.warn(e); d.close(); const w = L.surprise(S.state.wines).wine; openWine(w.id); }
 }
 
 /* ---------- clé Claude ---------- */
@@ -763,6 +821,8 @@ document.addEventListener('click', async (e) => {
   else if (s.stock) openStock(s.stock);
   else if (s.edit) openEdit(s.edit);
   else if ('open3d' in s) open3d();
+  else if ('openmap' in s) openMap();
+  else if ('surprise' in s) openSurprise();
   else if (s.reask) openEdit(s.reask, true);
   else if (s.meal) openMeal(s.meal);
   else if ('cellar' in s) { ui.rack = s.cellar; render(); }
