@@ -52,3 +52,5 @@
 - Calendrier : `www/js/calendar.js` (utilisé partout où l'on choisit une date), fêtes et mois dans `logic.js` (testés).
 - À l'aveugle : questions et points dans `www/js/blind.js` (testé), scène `blind3d.js`, parties gardées dans `state.blinds`.
 - Tour de la carte : `tour()` de `map3d.js` lève jusqu'à trois bouteilles par vignoble, résumé affiché par `brief()`.
+- Photos : jusqu'à 8 par vin (`S.setShots` / `S.getShots`), une favorite sert d'affiche (seule lue par les listes). `S.crop` recadre, redresse et équilibre la lumière ;
+  l'analyse d'une bouteille repère aussi l'étiquette (`AI.labelBox`, coordonnées en pixels de la photo envoyée) et le recadrage est toujours proposé, jamais imposé.

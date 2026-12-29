@@ -382,7 +382,7 @@ function openWine(id) {
   }
   const hist = S.state.history.filter((h) => h.wineId === id).sort((a, b) => b.date.localeCompare(a.date) || b.at - a.at);
   const d = sheet(L.COLORS[w.color].label, `
-    ${w.photo ? `<div class="hero" data-photo="${w.id}" data-full="1"></div>` : ''}
+    ${w.photo ? `<div class="hero" data-photo="${w.id}" data-full="1"></div><div class="thumbs" data-album></div>` : ''}
     <div class="wine-head">${w.photo ? '' : bottle(w)}<div><h3>${esc(L.fullName(w))}</h3><p>${esc([w.producer, w.region].filter(Boolean).join(' · '))}</p><p class="tags">${sizeTag(w)}${holdTag(w)}${fitTag(w)}</p></div></div>
     <div class="actions"><button class="btn main" data-drink="${id}"${n ? '' : ' disabled'}>Sortir une bouteille</button><button class="btn" data-stock="${id}">Ajouter des bouteilles</button></div>
     <section><h4>En cave<small>${bottles(n)}</small></h4>
@@ -396,6 +396,12 @@ function openWine(id) {
     ${w.notes ? `<section><h4>Notes</h4><p class="pre">${esc(w.notes)}</p></section>` : ''}
     ${hist.length ? `<section><h4>Journal</h4><ul class="log">${hist.map((h) => logRow(h, true)).join('')}</ul></section>` : ''}
     <div class="actions foot"><button class="btn" data-edit="${id}">Modifier la fiche</button><button class="btn danger-txt" data-delete="${id}">Supprimer</button></div>`);
+  if (w.photo) S.getShots(id).then(({ shots, fav }) => { // plusieurs photos : on les parcourt, et on peut changer celle qui sert d'affiche
+    const box = $('[data-album]', d); if (shots.length < 2 || !box) return; let cur = fav;
+    const draw = () => { box.innerHTML = `${shots.map((x, i) => `<button type="button" data-shot="${i}" aria-pressed="${i === cur}" aria-label="Photo ${i + 1}${i === fav ? ', photo favorite' : ''}"><img src="${x.thumb}" alt="">${i === fav ? '<b aria-hidden="true">★</b>' : ''}</button>`).join('')}${cur === fav ? '' : '<button type="button" class="btn small" data-main>☆ Mettre en favori</button>'}`; };
+    box.onclick = async (e) => { const b = e.target.closest('button'); if (!b) return; if (b.dataset.shot) { cur = +b.dataset.shot; $('.hero', d).innerHTML = `<img src="${shots[cur].full}" alt="">`; } else { fav = cur; await S.setShots(id, shots, fav); w.photo = Date.now(); commit(); } draw(); };
+    draw();
+  });
   fillPhotos(d);
 }
 
@@ -530,8 +536,8 @@ function openEdit(id, ask = false) {
   const old = id ? wineById(id) : null, w = old || { color: 'rouge', places: [{ rack: ui.rack || S.state.wines.at(-1)?.places[0]?.rack || S.state.cellars[0].name, shelf: '', qty: 1 }] };
   const row = (p) => `<div class="place-row"><label class="cave"><small>Cave</small>${cellarSelect('data-p="rack"', p.rack)}</label><label><small>Clayette</small>${shelfSelect('data-p="shelf"', p.rack, p.shelf)}</label>${stepper('pq', p.qty, 999, 0)}</div>`;
   const d = sheet(old ? 'Modifier la fiche' : 'Nouveau vin', `<form>
-    <div class="photo-edit"><div class="hero" id="pv"${w.photo ? ` data-photo="${w.id}" data-full="1"` : ''}></div>
-      <div class="actions"><label class="btn">Photographier<input type="file" accept="image/*" capture="environment" hidden></label><label class="btn">Choisir une photo<input type="file" accept="image/*" hidden></label><button type="button" class="btn danger-txt" id="rmPhoto"${w.photo ? '' : ' hidden'}>Retirer</button></div></div>
+    <div class="photo-edit"><div class="hero" id="pv"></div><div class="thumbs" id="thumbs"></div><div class="actions" id="shotTools"></div>
+      <div class="actions"><label class="btn">Photographier<input type="file" accept="image/*" capture="environment" hidden></label><label class="btn">Choisir des photos<input type="file" accept="image/*" multiple hidden></label></div><div id="frame" aria-live="polite"></div></div>
     <section class="ai" id="ai" aria-live="polite"></section>
     <label class="field"><span>Nom du vin</span><em class="must">obligatoire</em><input name="name" required maxlength="120" autocomplete="off" value="${esc(w.name)}" placeholder="Ex. Côte-Rôtie"></label>
     <fieldset class="chips"><legend>Couleur</legend>${Object.entries(L.COLORS).map(([k, c]) => `<label data-color="${k}"><input type="radio" name="color" value="${k}"${w.color === k ? ' checked' : ''}><span><i></i>${c.label}</span></label>`).join('')}</fieldset>
@@ -554,8 +560,40 @@ function openEdit(id, ask = false) {
   let est = { priceLow: w.priceLow, priceHigh: w.priceHigh, aiAt: w.aiAt }; // fourchette de prix et date de l'analyse
   const showEst = () => { $('#guess', d).textContent = est.priceLow ? `Fourchette estimée par l'IA : ${range(est)}` : "Laisse vide si tu ne connais pas le prix payé : l'IA estimera une fourchette."; };
   showEst();
-  let photo; // undefined : inchangée, null : retirée
-  fillPhotos(d);
+  // --- les photos : autant qu'on veut (8 au plus), une seule sert d'affiche ---
+  let shots = [], fav = 0, cur = 0, touched = false, framing = null;
+  const loaded = old?.photo ? S.getShots(old.id).then((p) => { shots = p.shots; fav = cur = p.fav; gallery(); }) : Promise.resolve();
+  const gallery = () => {
+    const s = shots[cur]; pv.innerHTML = s ? `<img src="${s.full}" alt="Photo ${cur + 1}">` : '';
+    $('#thumbs', d).innerHTML = shots.length > 1 ? shots.map((x, i) => `<button type="button" data-shot="${i}" aria-pressed="${i === cur}" aria-label="Photo ${i + 1}${i === fav ? ', photo favorite' : ''}"><img src="${x.thumb}" alt="">${i === fav ? '<b aria-hidden="true">★</b>' : ''}</button>`).join('') : '';
+    $('#shotTools', d).innerHTML = s ? `${shots.length > 1 ? `<button type="button" class="btn small" data-fav${cur === fav ? ' disabled' : ''}>${cur === fav ? '★ Favorite' : '☆ Mettre en favori'}</button>` : ''}<button type="button" class="btn small" data-crop>Recadrer</button><button type="button" class="btn small danger-txt" id="rmPhoto">Retirer</button>${framing ? '' : `<button type="button" class="btn small wide" data-frame>${svg('M12 3l2 6 6 2-6 2-2 6-2-6-6-2 6-2z')}L’IA choisit et recadre l’étiquette</button>`}` : '';
+  };
+  const addShot = (s, main = false) => { if (shots.length >= S.MAX_SHOTS) { toast(`${S.MAX_SHOTS} photos au maximum.`); return false; } shots.push(s); cur = shots.length - 1; if (main) fav = cur; touched = true; gallery(); return true; };
+  const forAi = async () => { await loaded; const out = []; for (const s of shots.filter((x) => !x.cropped).slice(0, 5)) { const src = s.scan || s.full, i = await S.open(src); out.push({ src, w: i.naturalWidth, h: i.naturalHeight, shot: s }); } return out; };
+  // Le recadrage proposé : on compare, puis on accepte, on ajuste ou on refuse.
+  async function suggest(box, sent) {
+    const from = sent[box.photo]; let made; try { made = await S.crop(from.src, box); } catch { return; }
+    if (!d.isConnected) return;
+    const el = $('#frame', d); el.innerHTML = `<section class="frame-prop"><h4>Voilà ta photo favorite ?</h4><div><figure><img src="${from.shot.thumb}" alt=""><figcaption>Avant</figcaption></figure><figure><img src="${made.full}" alt=""><figcaption>Après</figcaption></figure></div>${box.why ? `<p class="hint">${esc(box.why)}</p>` : ''}<div class="actions"><button type="button" class="btn small" data-no>Non merci</button><button type="button" class="btn small" data-adjust>Ajuster</button><button type="button" class="btn small main" data-yes>Mettre en favori</button></div></section>`;
+    const take = (s) => { if (addShot({ ...s, cropped: true }, true)) el.replaceChildren(); };
+    $('[data-no]', el).onclick = () => el.replaceChildren(); $('[data-yes]', el).onclick = () => take(made); $('[data-adjust]', el).onclick = () => openCrop(from.src, box, take);
+  }
+  async function frameIt() {
+    if (framing) return; if (!AI.getKey()) return openKey(() => { if (d.isConnected) frameIt(); });
+    const me = framing = new AbortController(), el = $('#frame', d); gallery(); el.innerHTML = '<div class="ai busy"><p>Claude cherche la plus belle étiquette…</p><div class="load"></div></div>';
+    try { const sent = await forAi(), r = await AI.frame({ photos: sent, signal: me.signal }); if (!d.isConnected) return; el.replaceChildren(); await suggest(r, sent); }
+    catch (e) { if (d.isConnected && e.code !== 'abort') el.innerHTML = `<p class="hint">${esc(e.message || 'Le recadrage n’a pas fonctionné. Réessaie.')}</p>`; }
+    finally { framing = null; if (d.isConnected) gallery(); }
+  }
+  d.addEventListener('close', () => framing?.abort());
+  $('.photo-edit', d).addEventListener('click', (e) => {
+    const b = e.target.closest('button'), s = b?.dataset; if (!b) return;
+    if (s.shot) { cur = +s.shot; gallery(); }
+    else if ('fav' in s) { fav = cur; touched = true; gallery(); }
+    else if ('crop' in s) openCrop(shots[cur].scan || shots[cur].full, null, (x) => addShot({ ...x, cropped: true }, cur === fav));
+    else if ('frame' in s) frameIt();
+    else if (b.id === 'rmPhoto') { shots.splice(cur, 1); if (fav > cur || fav >= shots.length) fav = Math.max(0, fav - 1); cur = Math.min(cur, Math.max(0, shots.length - 1)); touched = true; gallery(); }
+  });
   const read = () => ({
     name: f.name.value, producer: f.producer.value, region: f.region.value, color: f.color.value, size: f.elements.size.value, vintage: f.vintage.value, price: f.price.value, now: f.elements.now.value,
     from: f.from.value, to: f.to.value, notes: f.notes.value, grapes: f.grapes.value,
@@ -564,16 +602,16 @@ function openEdit(id, ask = false) {
   });
   // form.name renvoie bien le champ « name », car un champ nommé masque la propriété du formulaire.
   const start = JSON.stringify(read());
-  d.isDirty = () => photo !== undefined || JSON.stringify(read()) !== start;
+  d.isDirty = () => touched || JSON.stringify(read()) !== start;
   $('#addRow', d).onclick = () => { $('#rows', d).insertAdjacentHTML('beforeend', row({ rack: '', shelf: '', qty: 1 })); };
 
   // --- analyse de l'étiquette par Claude ---
   const box = $('#ai', d), filled = { ...w.ai }; // filled : ce que l'IA a écrit, pour ne jamais écraser ce que tu as tapé
-  let back = null, colorTouched = !!old, sizeTouched = !!old, run = null;
+  let colorTouched = !!old, sizeTouched = !!old, run = null;
   f.elements.size.onchange = () => { sizeTouched = true; };
   $$('[name=color]', f).forEach((r) => { r.onchange = () => { colorTouched = true; }; });
   d.addEventListener('close', () => run?.abort());
-  const BACK = `<label class="btn small">Photographier aussi le dos<input type="file" accept="image/*" capture="environment" data-back hidden></label>`;
+  const BACK = `<label class="btn small">Photographier aussi le dos<input type="file" accept="image/*" capture="environment" data-back hidden></label>`; // le dos rejoint les autres photos
   const idle = (msg = 'Claude lit l’étiquette et remplit la fiche : accords, garde, description.', cls = '', extra = '') => {
     box.className = 'ai ' + cls;
     box.innerHTML = `<p>${esc(msg)}</p><div class="actions"><button type="button" class="btn small" data-scan>${cls ? 'Relancer l’analyse' : 'Remplir avec l’IA'}</button>${extra}</div>${AI.getKey() ? modelSwitch() : ''}`;
@@ -607,8 +645,8 @@ function openEdit(id, ask = false) {
   async function scan() {
     if (run) return;
     if (!AI.getKey()) return openKey(() => { if (d.isConnected) scan(); });
-    const cur = photo === undefined && old?.photo ? await S.getPhoto(old.id) : photo;
-    const photos = [cur?.scan || cur?.full, back?.scan].filter(Boolean);
+    const photos = await forAi();
+    if (run || !d.isConnected) return;
     if (!photos.length && !f.elements.name.value.trim()) return toast("Prends d'abord une photo, ou écris au moins le nom du vin.");
     const me = run = new AbortController();
     box.className = 'ai busy';
@@ -627,8 +665,9 @@ function openEdit(id, ask = false) {
       est = { priceLow: r.price_low || est.priceLow, priceHigh: r.price_high || est.priceHigh, aiAt: Date.now() };
       showEst();
       const head = { sure: 'Bouteille reconnue.', moyenne: 'Bouteille reconnue en partie.', faible: 'Reconnaissance incertaine.' }[r.confidence];
-      idle(`${head} ${r.check || (f.vintage.value ? 'Relis la fiche avant d’enregistrer.' : 'Pense à ajouter le millésime.')} (coût : ${cents(AI.lastCost)})`, r.confidence === 'sure' ? 'ok' : 'warn', back ? '' : BACK);
+      idle(`${head} ${r.check || (f.vintage.value ? 'Relis la fiche avant d’enregistrer.' : 'Pense à ajouter le millésime.')} (coût : ${cents(AI.lastCost)})`, r.confidence === 'sure' ? 'ok' : 'warn', photos.length > 1 ? '' : BACK);
       if (r.found !== false) propose(r);
+      if (!shots.some((s) => s.cropped)) { const box = AI.labelBox(r, photos); if (box) suggest(box, photos); } // la même analyse a repéré l'étiquette : rien de plus à payer
     } catch (e) {
       if (!d.isConnected || run !== me || e.code === 'abort') return;
       idle(e.message || "L'analyse n'a pas fonctionné. Réessaie.", 'warn', e.code === 'auth' ? '<button type="button" class="btn small" data-key>Changer la clé</button>' : '');
@@ -643,22 +682,16 @@ function openEdit(id, ask = false) {
   };
   box.onchange = async (e) => {
     if (!e.target.files?.[0]) return;
-    try { back = await S.readPhoto(e.target.files[0]); scan(); } catch { toast("Cette image n'a pas pu être ouverte. Essaie avec une autre photo."); }
+    try { if (addShot(await S.readPhoto(e.target.files[0]))) scan(); } catch { toast("Cette image n'a pas pu être ouverte. Essaie avec une autre photo."); }
   };
   $$('.photo-edit input[type=file]', d).forEach((i) => {
     i.onchange = async () => {
-      if (!i.files[0]) return;
-      try {
-        photo = await S.readPhoto(i.files[0]);
-        const img = new Image(); img.alt = ''; img.src = photo.full;
-        pv.replaceChildren(img); pv.removeAttribute('data-photo'); $('#rmPhoto', d).hidden = false;
-        back = null;
-        if (!old && AI.getKey()) { run?.abort(); run = null; scan(); } // nouveau vin : la fiche se remplit toute seule
-      } catch { toast("Cette image n'a pas pu être ouverte. Essaie avec une autre photo."); }
-      i.value = '';
+      const files = [...i.files]; i.value = ''; if (!files.length) return;
+      await loaded; let ok = 0;
+      for (const x of files) { let s; try { s = await S.readPhoto(x); } catch { toast("Cette image n'a pas pu être ouverte. Essaie avec une autre photo."); continue; } if (!addShot(s)) break; ok++; }
+      if (ok && !old && AI.getKey()) { run?.abort(); run = null; scan(); } // nouveau vin : la fiche se remplit toute seule
     };
   });
-  $('#rmPhoto', d).onclick = (e) => { photo = null; pv.replaceChildren(); pv.removeAttribute('data-photo'); e.currentTarget.hidden = true; };
   let saving = false;
   f.onsubmit = async (e) => {
     e.preventDefault();
@@ -667,8 +700,7 @@ function openEdit(id, ask = false) {
     const v = read(), next = L.cleanWine({ ...(old || {}), ...v, ai: filled, places: old ? v.places : [] });
     L.track(next);
     let photoFailed = false;
-    if (photo) { try { await S.setPhoto(next.id, photo); next.photo = Date.now(); } catch { photoFailed = true; } }
-    if (photo === null) { await S.deletePhoto(next.id); next.photo = 0; }
+    if (touched) { try { await S.setShots(next.id, shots, fav); next.photo = shots.length ? Date.now() : 0; } catch { photoFailed = true; } }
     if (old) { Object.assign(old, next); L.relabel(S.state.history, old); }
     else {
       S.state.wines.push(next);
@@ -678,6 +710,32 @@ function openEdit(id, ask = false) {
     toast(photoFailed ? "Vin enregistré, mais la photo n'a pas pu l'être (mémoire pleine ?)." : old ? 'Fiche enregistrée' : 'Vin ajouté à ta cave');
     commit();
   };
+}
+
+// Recadrer à la main : on tire les coins, on redresse avec le curseur.
+async function openCrop(src, box, done) {
+  const b = { x: 0.08, y: 0.08, w: 0.84, h: 0.84, turn: 0, light: true, ...box }, clamp = (v, a, z) => Math.max(a, Math.min(z, v)), MIN = 0.06;
+  const d = sheet('Recadrer', `<div class="crop"><div><img src="${src}" alt="" draggable="false"><div class="crop-box" tabindex="0" role="group" aria-label="Cadre. Flèches pour le déplacer, Majuscule et flèches pour changer sa taille.">${['nw', 'ne', 'sw', 'se'].map((k) => `<i data-k="${k}"></i>`).join('')}</div></div></div>
+    <label class="field"><span>Redresser <output></output></span><input type="range" min="-20" max="20" step="0.5" value="${b.turn}"></label>
+    <label class="check"><input type="checkbox"${b.light ? ' checked' : ''}> Améliorer la lumière</label>
+    <div class="actions"><button type="button" class="btn" data-close>Annuler</button><button type="button" class="btn main" data-ok>Utiliser ce cadrage</button></div>`), stage = $('.crop > div', d), img = $('img', stage), el = $('.crop-box', d), r = $('[type=range]', d);
+  const draw = () => { el.style.cssText = `left:${100 * b.x}%;top:${100 * b.y}%;width:${100 * b.w}%;height:${100 * b.h}%`; img.style.transform = `rotate(${b.turn}deg)`; $('output', d).textContent = b.turn ? `${b.turn.toLocaleString('fr-FR')}°` : ''; };
+  let grab = null;
+  stage.onpointerdown = (e) => { const k = e.target.dataset.k || (e.target === el ? 'move' : ''); if (!k) return; e.preventDefault(); grab = { k, x: e.clientX, y: e.clientY, ...{ b: { ...b } }, r: stage.getBoundingClientRect() }; stage.setPointerCapture(e.pointerId); };
+  stage.onpointermove = (e) => {
+    if (!grab) return; const o = grab.b, dx = (e.clientX - grab.x) / grab.r.width, dy = (e.clientY - grab.y) / grab.r.height;
+    if (grab.k === 'move') { b.x = clamp(o.x + dx, 0, 1 - o.w); b.y = clamp(o.y + dy, 0, 1 - o.h); }
+    else {
+      if (grab.k[1] === 'w') { b.x = clamp(o.x + dx, 0, o.x + o.w - MIN); b.w = o.x + o.w - b.x; } else b.w = clamp(o.w + dx, MIN, 1 - o.x);
+      if (grab.k[0] === 'n') { b.y = clamp(o.y + dy, 0, o.y + o.h - MIN); b.h = o.y + o.h - b.y; } else b.h = clamp(o.h + dy, MIN, 1 - o.y);
+    }
+    draw();
+  };
+  stage.onpointerup = stage.onpointercancel = () => { grab = null; };
+  el.onkeydown = (e) => { const [dx, dy] = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key] || []; if (dx === undefined) return; e.preventDefault(); if (e.shiftKey) { b.w = clamp(b.w + dx * 0.01, MIN, 1 - b.x); b.h = clamp(b.h + dy * 0.01, MIN, 1 - b.y); } else { b.x = clamp(b.x + dx * 0.01, 0, 1 - b.w); b.y = clamp(b.y + dy * 0.01, 0, 1 - b.h); } draw(); };
+  r.oninput = () => { b.turn = +r.value; draw(); };
+  $('[data-ok]', d).onclick = async () => { b.light = $('[type=checkbox]', d).checked; try { const s = await S.crop(src, b); d.close(); done(s); } catch { toast('Le recadrage n’a pas fonctionné. Réessaie.'); } };
+  draw();
 }
 
 function openLog(id) {
@@ -977,7 +1035,7 @@ function openKey(done) {
   const d = sheet('Connecter Claude', `<form><p>Pour lire tes étiquettes et choisir un vin selon ton repas, l'appli utilise ton compte Anthropic. Une analyse coûte en général moins d'un centime, payé sur ce compte. Les résultats sont enregistrés : Claude n'est rappelé que si tu le demandes.</p>
     <ol><li>Ouvre <a href="https://platform.claude.com/settings/keys" target="_blank" rel="noopener">platform.claude.com</a> et crée une clé.</li><li>Ajoute un peu de crédit (Billing).</li><li>Colle la clé ici.</li></ol>
     <label class="field"><span>Clé API</span><input type="password" name="key" required autocomplete="off" spellcheck="false" placeholder="sk-ant-…" value="${esc(AI.getKey() || other)}"></label>
-    <p class="hint">La clé reste sur cet appareil. Elle n'est pas dans la sauvegarde exportée. Une photo part chez Claude quand tu lances une analyse (automatique pour un nouveau vin), et la liste de tes vins quand tu demandes un accord.</p>
+    <p class="hint">La clé reste sur cet appareil. Elle n'est pas dans la sauvegarde exportée. Tes photos du vin partent chez Claude quand tu lances une analyse ou un recadrage (automatique pour un nouveau vin), et la liste de tes vins quand tu demandes un accord.</p>
     <button class="btn main wide">Enregistrer la clé</button></form>`);
   const f = $('form', d);
   f.key.oninput = () => f.key.setCustomValidity('');
