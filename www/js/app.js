@@ -453,7 +453,7 @@ function openEdit(id, ask = false) {
     let photoFailed = false;
     if (photo) { try { await S.setPhoto(next.id, photo); next.photo = Date.now(); } catch { photoFailed = true; } }
     if (photo === null) { await S.deletePhoto(next.id); next.photo = 0; }
-    if (old) Object.assign(old, next);
+    if (old) { Object.assign(old, next); L.relabel(S.state.history, old); }
     else {
       S.state.wines.push(next);
       for (const p of L.cleanPlaces(v.places)) L.addBottles(S.state, next.id, p, p.qty);

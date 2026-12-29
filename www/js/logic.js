@@ -110,6 +110,7 @@ export function cleanState(raw) {
   const known = (rack) => (cellars.find((c) => fold(c.name) === fold(rack)) || first).name;
   for (const w of wines) w.places = cleanPlaces(w.places.map((p) => ({ ...p, rack: known(p.rack) })));
   for (const h of history) h.rack = known(h.rack);
+  wines.forEach((w) => relabel(history, w));
   return { version: 1, wines, history, meals, cellars };
 }
 
@@ -168,6 +169,10 @@ export function search(wines, { q = '', color = '', region = '', rack = '', stoc
   return out.sort(by[sort] || by.recent);
 }
 
+// Le journal suit le nom actuel du vin ; il garde le dernier connu si la fiche est supprimée.
+export function relabel(history, w) {
+  for (const h of history) if (h.wineId === w.id) { h.label = fullName(w); h.color = w.color; }
+}
 const entry = (w, type, n, place, extra) => ({
   id: newId(), wineId: w.id, label: fullName(w), color: w.color, type, reason: '', qty: n, date: today(),
   rating: 0, note: '', rack: place.rack, shelf: place.shelf, at: Date.now(), ...extra,

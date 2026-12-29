@@ -104,3 +104,10 @@ test('toujours deux caves, et rien sans cave', () => {
   assert.deepEqual(L.cleanState(JSON.parse(JSON.stringify(s))), s);
   s.cellars[0].shelves = 2; assert.equal(L.layout(s)[0].shelves.at(-1).qty, 6);
 });
+test('le journal suit le nouveau nom', () => {
+  const w = wine({ name: 'tets', vintage: '' }), s = cave(w);
+  L.addBottles(s, w.id, { rack: 'Cave cuisine' }, 1);
+  Object.assign(w, { name: 'Belle Époque', color: 'bulles' });
+  assert.deepEqual([L.cleanState(s).history[0].label, L.cleanState(s).history[0].color], ['Belle Époque', 'bulles']);
+  s.wines = []; L.relabel(s.history, w); assert.equal(L.cleanState(s).history[0].label, 'Belle Époque');
+});
